@@ -328,8 +328,16 @@ function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance })
  * count against you here), each with free agents and trade targets who'd
  * start for you.
  */
-function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline }) {
-  // This game.
+function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges = [], oppName = "them" }) {
+  // This game: where you're ahead of them slot by slot. Leave these alone.
+  const gameStrong = edges
+    .filter((e) => e.edge === "mine" && e.mine)
+    .sort((a, b) => b.diff - a.diff)
+    .slice(0, 4)
+    .map((e) => ({
+      position: e.slot,
+      text: `${posName(e.slot)}: ${e.mine.name} (${e.mine.points ?? 0}) vs ${e.theirs ? `${e.theirs.name} (${e.theirs.points ?? 0}${e.theirs.noGame ? ", bye" : e.theirs.injury ? `, ${e.theirs.injury}` : ""})` : "nobody"}, +${e.diff}.`,
+    }));
   const game = [];
   for (const m of moves.moves) game.push({ kind: "lineup", position: m.start.position, text: swapText(m), options: [] });
   for (const a of adds) {
@@ -348,6 +356,29 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
   const mine = season.find((l) => l.teamId === me.teamId);
   const myRanks = ranks.get(me.teamId) || {};
   const league = [];
+  // Your strong positions for the season: top half and above the league average. Don't touch them.
+  const strong = [];
+  if (mine) {
+    for (const pos of POSITIONS) {
+      const r = myRanks[pos];
+      if (!r || r.rank > Math.floor(r.of / 2) || r.points <= r.avg) continue;
+      const names = mine.lineup.starters.filter((s) => s.player?.position === pos).map((s) => s.player.name);
+      // A bench player here who'd start for someone else is a trade chip, if you need one.
+      const chip = mine.lineup.bench.filter((p) => p.position === pos && (p.perGame || 0) > 0).sort((a, b) => (b.perGame || 0) - (a.perGame || 0))[0];
+      strong.push({
+        position: pos,
+        rank: r.rank,
+        of: r.of,
+        points: r.points,
+        avg: r.avg,
+        lead: round(r.points - r.avg),
+        starters: names,
+        chip: chip ? { ...brief(chip), perGame: chip.perGame } : null,
+        text: `${posName(pos)} is ${ordinal(r.rank)} of ${r.of} in the league: your starters project ${r.points} a game, ${round(r.points - r.avg)} above the league average${names.length ? ` (${names.join(", ")})` : ""}. Don't touch it.${chip && !deadlinePassed && phase === "regular" ? ` If you need a trade chip, ${chip.name} (${chip.perGame} a game) is on your bench.` : ""}`,
+      });
+    }
+    strong.sort((a, b) => a.rank - b.rank);
+  }
   if (mine) {
     const weak = POSITIONS.map((pos) => ({ pos, ...myRanks[pos] })).filter((r) => r.rank && r.rank > Math.ceil(r.of / 2) && r.points < r.avg).sort((a, b) => a.points - a.avg - (b.points - b.avg));
     for (const r of weak) {
@@ -385,7 +416,7 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
     }
   }
   const tradeNote = phase !== "regular" ? "Trades are closed in the playoffs." : deadlinePassed ? "The trade deadline has passed, so the fixes are free agents." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
-  return { game, league, tradeNote };
+  return { gameStrong, game, strong, league, tradeNote, opponent: oppName };
 }
 const posName = (p) => (p === "DST" ? "D/ST" : p);
 const ordinal = (n) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
@@ -464,7 +495,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     tradeDeadline: deadline ? deadline.toISOString() : null,
     deadlinePassed,
     ideas: ideas({ me: mine, them: theirs, edges, moves, adds, trades, deadlinePassed, chance }),
-    improve: improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline }),
+    improve: improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges, oppName: them.name }),
     league: lineups.map((l) => ({ teamId: l.teamId, name: l.name, mine: l.mine, total: l.lineup.total, players: l.players.length })).sort((a, b) => b.total - a.total),
   };
 }

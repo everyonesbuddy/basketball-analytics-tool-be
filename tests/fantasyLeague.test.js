@@ -157,3 +157,17 @@ test("the lineup fix says why, and where to improve covers this game and the sea
   assert.match(season.text, /To fix it, add Free TE \(10 a game\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
   assert.match(r.improve.tradeNote, /Trades close Dec 2/);
 });
+
+test("strengths: where you beat them this game, and your strong positions for the season", () => {
+  const { lg, pool } = league();
+  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
+  const top = r.improve.gameStrong[0];
+  assert.ok(top, "you're ahead somewhere");
+  assert.match(top.text, /^\w+: .+ \([\d.]+\) vs .+, \+[\d.]+\.$/);
+  assert.ok(r.improve.gameStrong.every((g) => r.edges.some((e) => e.slot === g.position && e.edge === "mine")));
+  // QB 20 vs 18 a game: top half and above average.
+  const qb = r.improve.strong.find((x) => x.position === "QB");
+  assert.ok(qb);
+  assert.match(qb.text, /^QB is 1st of 2 in the league: your starters project 20 a game, 1 above the league average \(My QB\)\. Don't touch it\.$/);
+  assert.ok(!r.improve.strong.some((x) => r.improve.league.some((y) => y.position === x.position)), "a position is strong or weak, never both");
+});
