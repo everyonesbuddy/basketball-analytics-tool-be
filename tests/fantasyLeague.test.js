@@ -63,7 +63,7 @@ test("matchup weeks: regular season is one week; each playoff round is two", () 
 test("projections: weekly when ESPN has it, a bye is 0, out is 0, otherwise recent form", () => {
   const { pool, me, bye } = league();
   assert.equal(L.weekProjection(me[0], 13, { hasWeek: true }).points, 20);
-  assert.equal(L.weekProjection(bye, 13, { hasWeek: true }).source, "no_game");
+  assert.equal(L.weekProjection(bye, 13, { hasWeek: true }).source, "bye", "no projection in a projected week, and no schedule: a bye");
   assert.equal(L.weekProjection(me[9], 13, { hasWeek: true }).source, "out");
   assert.equal(L.weekProjection(me[0], 16, { hasWeek: false }).source, "recent");
   assert.equal(L.poolHasWeek(pool, 13), true);
@@ -118,4 +118,25 @@ test("roster problems: position maximums, slot counts and who can play where", (
   assert.ok(L.rosterProblems([{ playerId: 9, name: "A QB", position: "QB", slot: "FLEX" }], lg).some((p) => /can't play FLEX/.test(p)));
   assert.ok(L.rosterProblems([1, 2, 3].map((i) => ({ playerId: i, name: `RB ${i}`, position: "RB", slot: "RB" })), lg).some((p) => /3 players in RB/.test(p)));
   assert.deepEqual(L.rosterProblems([{ playerId: 1, name: "RB", position: "RB", slot: "FLEX" }], lg), []);
+});
+
+test("byes come from the NFL schedule, even when ESPN projects 0 for the week", () => {
+  const schedules = [
+    { proTeamId: 8, abbrev: "DET", byeWeek: 13, weeks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18] },
+    { proTeamId: 12, abbrev: "KC", byeWeek: 6, weeks: [13, 14, 15] },
+  ];
+  const byes = L.byeIndex(schedules);
+  const split = (w, pts) => ({ scoringPeriodId: w, isProjection: true, appliedTotal: pts });
+  const det = { id: 1, name: "Lions WR", position: "WR", team: { proTeamId: 8 }, weeklySplits: [split(13, 0), split(14, 15)] };
+  const kc = { id: 2, name: "Chiefs RB", position: "RB", team: { proTeamId: 12 }, injuryStatus: "INJURY_RESERVE", weeklySplits: [split(13, 0)] };
+  const p13 = L.weekProjection(det, 13, { hasWeek: true, byes });
+  assert.equal(p13.source, "bye");
+  assert.equal(p13.byeWeek, 13);
+  assert.equal(L.weekProjection(det, 14, { hasWeek: true, byes }).points, 15);
+  assert.equal(L.weekProjection(kc, 13, { hasWeek: true, byes }).source, "out", "IR is IR, not a bye");
+  // A playoff round where he's off one of the two weeks.
+  const lg = L.fromPreset();
+  const pr = L.matchupProjection({ ...det, weeklySplits: [split(14, 15)] }, L.matchupWeeks(lg, 14).weeks, new Map([[14, true], [15, true]]), L.byeIndex([{ proTeamId: 8, byeWeek: 15, weeks: [14, 16] }]));
+  assert.deepEqual(pr.byeWeeks, [15]);
+  assert.equal(pr.noGame, false);
 });

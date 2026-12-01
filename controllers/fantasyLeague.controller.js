@@ -8,6 +8,7 @@ const mongoose = require("mongoose");
 const FantasyLeague = require("../models/fantasyLeagueModel");
 const { getPlayerPool } = require("../services/aggregation/draftAssistant");
 const { getFantasySeasonState } = require("../services/espn/fantasySeason.service");
+const { fetchProTeamSchedules } = require("../services/espn/fantasy.service");
 const L = require("../utils/os/fantasyLeague");
 const C = require("../config/os/fantasyLeague");
 
@@ -30,8 +31,29 @@ async function currentWeek() {
   }
 }
 
+/** ESPN's players, and the NFL schedule for bye weeks (none when ESPN's schedule can't be had). */
 async function poolFor(league) {
-  return (await getPlayerPool({ scoringId: league.scoringId || 3 })).players || [];
+  const pool = await getPlayerPool({ scoringId: league.scoringId || 3 });
+  let schedules = null;
+  try {
+    schedules = pool.season ? await fetchProTeamSchedules(pool.season) : null;
+  } catch {
+    schedules = null;
+  }
+  return { players: pool.players || [], schedules, byes: schedules?.length ? L.byeIndex(schedules) : null };
+}
+
+/** This week's projection for every rostered player, to show on the rosters. */
+function rosterProjections(league, pool, week) {
+  const byId = new Map(pool.players.map((p) => [Number(p.id), p]));
+  const hasWeek = L.poolHasWeek(pool.players, week);
+  const out = {};
+  for (const t of league.teams || [])
+    for (const r of t.players || []) {
+      const p = byId.get(Number(r.playerId));
+      if (p) out[r.playerId] = L.weekProjection(p, week, { hasWeek, byes: pool.byes });
+    }
+  return out;
 }
 
 /** Clean slot counts: only the slots a league can have, 0–10 each. */
@@ -70,7 +92,14 @@ exports.get = async (req, res) => {
   if (!league) return fail(res, 404, "League not found");
   const week = await currentWeek();
   const problems = Object.fromEntries((league.teams || []).map((t) => [String(t._id), L.rosterProblems(t.players || [], league)]));
-  return res.json({ success: true, league, problems, currentWeek: week, slotLabels: C.SLOT_LABELS, scoring: C.SCORING });
+  // Each player's projection for this week (byes and injuries marked); the page works without it when ESPN is down.
+  let projections = {};
+  try {
+    if (week) projections = rosterProjections(league, await poolFor(league), week);
+  } catch {
+    projections = {};
+  }
+  return res.json({ success: true, league, problems, currentWeek: week, projections, slotLabels: C.SLOT_LABELS, scoring: C.SCORING });
 };
 
 exports.update = async (req, res) => {
@@ -156,7 +185,7 @@ exports.setOpponent = async (req, res) => {
 exports.players = async (req, res) => {
   const league = await load(req)?.lean();
   if (!league) return fail(res, 404, "League not found");
-  const pool = await poolFor(league);
+  const { players: pool, byes } = await poolFor(league);
   const week = int(req.query.week, 1, 18) || (await currentWeek()) || 1;
   const q = str(req.query.q, 60).toLowerCase();
   const pos = str(req.query.position, 4).toUpperCase();
@@ -168,7 +197,7 @@ exports.players = async (req, res) => {
     .filter((p) => !q || String(p.name || "").toLowerCase().includes(q) || String(p.team?.abbreviation || "").toLowerCase() === q)
     .filter((p) => !pos || p.position === pos)
     .filter((p) => req.query.available !== "1" || !owner.has(Number(p.id)))
-    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, proTeam: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, onTeam: owner.get(Number(p.id)) || null, week: L.weekProjection(p, week, { hasWeek }) }))
+    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, proTeam: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, onTeam: owner.get(Number(p.id)) || null, week: L.weekProjection(p, week, { hasWeek, byes }) }))
     .sort((a, b) => (b.week.points || 0) - (a.week.points || 0))
     .slice(0, int(req.query.limit, 5, 100) || 30);
   return res.json({ success: true, week, players: found });
@@ -183,8 +212,8 @@ exports.matchup = async (req, res) => {
   const week = int(req.query.week, 1, 18) || (await currentWeek()) || 1;
   const oppId = String(req.query.opp || (league.schedule || []).find((s) => s.week === week)?.teamId || "");
   if (!oppId || oppId === String(mine._id)) return fail(res, 400, "Pick who you're playing this week");
-  const pool = await poolFor(league);
-  const report = L.analyzeMatchup({ league, pool, week, mineId: mine._id, oppId });
+  const { players: pool, schedules } = await poolFor(league);
+  const report = L.analyzeMatchup({ league, pool, week, mineId: mine._id, oppId, schedules });
   if (!report) return fail(res, 404, "Team not found");
   return res.json({ success: true, report });
 };

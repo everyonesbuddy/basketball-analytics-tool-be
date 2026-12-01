@@ -100,12 +100,42 @@ async function fetchFantasyPlayers(year, scoringId, filter, sportKey = "nfl") {
   return payload;
 }
 
+/**
+ * The NFL schedule by fantasy week: for each pro team, its bye week and the
+ * weeks it plays (ESPN's proTeamSchedules view). Kept for 12 hours.
+ */
+const scheduleCache = new Map();
+async function fetchProTeamSchedules(season) {
+  const hit = scheduleCache.get(season);
+  if (hit && Date.now() - hit.at < 12 * 60 * 60 * 1000) return hit.data;
+  const url = `${endpoints.fantasyGame("ffl")}/seasons/${season}`;
+  let response;
+  try {
+    response = await client.get(url, { params: { view: "proTeamSchedules_wl" } });
+  } catch (error) {
+    throw upstreamError(`ESPN schedule request failed for ${url}: ${error.message}`, error.response?.status || 502, url);
+  }
+  const teams = response.data?.settings?.proTeams;
+  if (!Array.isArray(teams)) throw upstreamError(`ESPN schedule response missing proTeams for ${url}`, 502, url);
+  const data = teams
+    .filter((t) => Number(t.id) > 0)
+    .map((t) => ({
+      proTeamId: Number(t.id),
+      abbrev: t.abbrev || "",
+      byeWeek: Number(t.byeWeek) || null,
+      weeks: Object.keys(t.proGamesByScoringPeriod || {}).map(Number).filter(Number.isFinite),
+    }));
+  scheduleCache.set(season, { at: Date.now(), data });
+  return data;
+}
+
 function describeScoring(scoringId, sportKey = "nfl") {
   return getSport(sportKey).scoring.labels[scoringId] || String(scoringId);
 }
 
 module.exports = {
   fetchFantasyPlayers,
+  fetchProTeamSchedules,
   buildPlayerFilter,
   describeScoring,
 };

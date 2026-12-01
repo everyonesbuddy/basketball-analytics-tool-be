@@ -49,17 +49,35 @@ function recentAverage(p, beforeWeek, n = 4) {
 }
 
 /**
- * One player's projection for one NFL week. ESPN's weekly projection when it
- * has one; no game that week when ESPN projects the week for others but not
- * him (a bye); otherwise recent form, then the season average.
+ * Bye weeks from ESPN's NFL schedule: pro team id → { byeWeek, weeks it plays }.
+ * A team is off in a week when it's its bye, or the schedule has no game for it.
  */
-function weekProjection(p, week, { hasWeek = false } = {}) {
+function byeIndex(schedules = []) {
+  const m = new Map();
+  for (const t of schedules || []) m.set(Number(t.proTeamId), { byeWeek: t.byeWeek || null, weeks: new Set(t.weeks || []) });
+  return m;
+}
+function isBye(p, week, byes) {
+  const t = byes?.get(Number(p?.team?.proTeamId));
+  if (!t) return null; // unknown: no schedule for this team
+  return t.byeWeek === week || (t.weeks.size > 0 && !t.weeks.has(week));
+}
+
+/**
+ * One player's projection for one NFL week. A bye (from the NFL schedule) is
+ * 0 and says so; out, IR or suspended is 0; then ESPN's weekly projection;
+ * no game when ESPN projects the week for others but not him and there's no
+ * schedule to check; otherwise recent form, then the season average.
+ */
+function weekProjection(p, week, { hasWeek = false, byes = null } = {}) {
   const injury = p.injuryStatus && p.injuryStatus !== "ACTIVE" ? p.injuryStatus : null;
   const status = injury ? { injury, injuryLabel: INJURY_LABEL[injury] || injury } : {};
+  const bye = isBye(p, week, byes);
+  if (bye) return { points: 0, source: "bye", bye: true, byeWeek: byes.get(Number(p.team.proTeamId))?.byeWeek || week, ...status };
   if (injury && OUT.has(injury)) return { points: 0, source: "out", ...status };
   const split = (p.weeklySplits || []).find((s) => s.isProjection && s.scoringPeriodId === week && num(s.appliedTotal) !== null);
   if (split) return { points: round(split.appliedTotal), source: "week", ...status };
-  if (hasWeek) return { points: 0, source: "no_game", ...status };
+  if (hasWeek && bye === null) return { points: 0, source: "bye", bye: true, ...status };
   const recent = recentAverage(p, week);
   if (recent !== null) return { points: round(recent), source: "recent", ...status };
   const avg = num(p.projectedAverage) ?? (num(p.projectedTotal) !== null ? p.projectedTotal / 17 : null);
@@ -67,8 +85,8 @@ function weekProjection(p, week, { hasWeek = false } = {}) {
 }
 
 /** A player's projection over a whole matchup (one week, or both weeks of a playoff round). */
-function matchupProjection(p, weeks, hasWeekBy) {
-  const per = weeks.map((w) => ({ week: w, ...weekProjection(p, w, { hasWeek: hasWeekBy.get(w) }) }));
+function matchupProjection(p, weeks, hasWeekBy, byes = null) {
+  const per = weeks.map((w) => ({ week: w, ...weekProjection(p, w, { hasWeek: hasWeekBy.get(w), byes }) }));
   const first = per[0];
   return {
     points: round(per.reduce((a, x) => a + (x.points || 0), 0)),
@@ -76,7 +94,8 @@ function matchupProjection(p, weeks, hasWeekBy) {
     source: first.source,
     injury: first.injury || null,
     injuryLabel: first.injuryLabel || null,
-    noGame: per.every((x) => x.source === "no_game"),
+    noGame: per.every((x) => x.source === "bye"),
+    byeWeeks: per.filter((x) => x.source === "bye").map((x) => x.week),
     out: first.source === "out",
     risky: Boolean(first.injury && RISK.has(first.injury)),
   };
@@ -126,13 +145,14 @@ function lineupMoves(players, slots) {
   const start = best.starters.map((s) => s.player).filter((p) => p && !setIds.has(p.playerId)).sort((a, b) => (b.proj?.points || 0) - (a.proj?.points || 0));
   const moves = start.map((p, i) => {
     const out = sit[i] || null;
-    const why = out?.proj?.out ? `${out.name} is ${out.proj.injuryLabel || "out"}` : out?.proj?.noGame ? `${out.name} has no game` : null;
+    const why = out?.proj?.out ? `${out.name} is ${out.proj.injuryLabel || "out"}` : out?.proj?.noGame ? `${out.name} is on bye` : null;
     return { start: brief(p), sit: out ? brief(out) : null, gain: round((p.proj?.points || 0) - (out?.proj?.points || 0)), why };
   });
   return { moves, gain: round(best.total - set.total), best: best.total, current: set.total };
 }
 
-const brief = (p) => (p ? { playerId: p.playerId, name: p.name, position: p.position, team: p.team || "", points: p.proj?.points ?? null, source: p.proj?.source || "", injury: p.proj?.injuryLabel || null, noGame: Boolean(p.proj?.noGame), slot: p.slot || "" } : null);
+// noGame: off the whole matchup (a bye). byeWeeks: the weeks of the matchup he's on bye (a playoff round is two).
+const brief = (p) => (p ? { playerId: p.playerId, name: p.name, position: p.position, team: p.team || "", points: p.proj?.points ?? null, source: p.proj?.source || "", injury: p.proj?.injuryLabel || null, noGame: Boolean(p.proj?.noGame), byeWeeks: p.proj?.byeWeeks || [], slot: p.slot || "" } : null);
 
 /** Points from a lineup's starters at one position group (FLEX counts with its player's position). */
 function groupPoints(lineup) {
@@ -251,7 +271,8 @@ function flags(lineup) {
     const p = s.player;
     if (!p) out.push({ kind: "empty", text: `No one to start at ${s.slot}.` });
     else if (p.proj?.out) out.push({ kind: "out", text: `${p.name} is ${p.proj.injuryLabel || "out"}.` });
-    else if (p.proj?.noGame) out.push({ kind: "bye", text: `${p.name} has no game this week.` });
+    else if (p.proj?.noGame) out.push({ kind: "bye", text: `${p.name} is on bye.` });
+    else if (p.proj?.byeWeeks?.length) out.push({ kind: "bye", text: `${p.name} is on bye in week ${p.proj.byeWeeks.join(" and ")} of this round.` });
     else if (p.proj?.risky) out.push({ kind: "risk", text: `${p.name} is ${p.proj.injuryLabel}. Check before kickoff.` });
   }
   return out;
@@ -285,7 +306,8 @@ function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance })
  * ranks, free agents, lineup changes and trade ideas.
  * league: the saved league; pool: ESPN players; week: the NFL week; mineId / oppId: team ids.
  */
-function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date() }) {
+function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), schedules = null }) {
+  const byes = schedules?.length ? byeIndex(schedules) : null;
   const { weeks, label, phase } = matchupWeeks(league, week);
   const hasWeekBy = new Map(weeks.map((w) => [w, poolHasWeek(pool, w)]));
   const byId = new Map(pool.map((p) => [Number(p.id), p]));
@@ -301,7 +323,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date() })
         team: p?.team?.abbreviation || tp.proTeam || "",
         slot: tp.slot || "BE",
         ownershipPct: p?.ownershipPct ?? null,
-        proj: p ? matchupProjection(p, weeks, hasWeekBy) : { points: 0, source: "none", weeks: [] },
+        proj: p ? matchupProjection(p, weeks, hasWeekBy, byes) : { points: 0, source: "none", weeks: [] },
       };
     });
   const lineups = (league.teams || []).map((t) => {
@@ -314,7 +336,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date() })
   const ranks = leagueRanks(lineups.filter((l) => l.players.length));
   const freeAgents = pool
     .filter((p) => !rostered.has(Number(p.id)) && POSITIONS.includes(p.position))
-    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, team: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, proj: matchupProjection(p, weeks, hasWeekBy) }));
+    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, team: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, proj: matchupProjection(p, weeks, hasWeekBy, byes) }));
   const deadline = league.tradeDeadline ? new Date(league.tradeDeadline) : null;
   const deadlinePassed = Boolean(deadline && now > deadline);
   const edges = slotEdges(me.lineup, them.lineup);
@@ -395,4 +417,4 @@ function fromPreset(preset = PRESET) {
   };
 }
 
-module.exports = { matchupWeeks, weekProjection, matchupProjection, poolHasWeek, bestLineup, lineupMoves, leagueRanks, strengths, pickups, tradeIdeas, winChance, slotEdges, analyzeMatchup, rosterProblems, fromPreset };
+module.exports = { byeIndex, isBye, matchupWeeks, weekProjection, matchupProjection, poolHasWeek, bestLineup, lineupMoves, leagueRanks, strengths, pickups, tradeIdeas, winChance, slotEdges, analyzeMatchup, rosterProblems, fromPreset };
