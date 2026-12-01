@@ -128,6 +128,20 @@ router.delete("/food/plan/:id", asyncHandler(fd.deletePlan));
 router.post("/food/meals", asyncHandler(fd.addMeal));
 router.delete("/food/meals/:id", asyncHandler(fd.deleteMeal));
 
+// NFL fantasy: your league, every team's roster, and the matchup report
+const fl = require("../controllers/fantasyLeague.controller");
+router.get("/fantasy-leagues", asyncHandler(fl.list));
+router.post("/fantasy-leagues", asyncHandler(fl.create));
+router.get("/fantasy-leagues/:id", asyncHandler(fl.get));
+router.patch("/fantasy-leagues/:id", asyncHandler(fl.update));
+router.delete("/fantasy-leagues/:id", asyncHandler(fl.remove));
+router.post("/fantasy-leagues/:id/teams", asyncHandler(fl.addTeam));
+router.patch("/fantasy-leagues/:id/teams/:teamId", asyncHandler(fl.updateTeam));
+router.delete("/fantasy-leagues/:id/teams/:teamId", asyncHandler(fl.removeTeam));
+router.put("/fantasy-leagues/:id/schedule", asyncHandler(fl.setOpponent));
+router.get("/fantasy-leagues/:id/players", asyncHandler(fl.players));
+router.get("/fantasy-leagues/:id/matchup", asyncHandler(fl.matchup));
+
 // Push notifications
 router.get("/push/key", asyncHandler(pu.key));
 router.post("/push/subscribe", asyncHandler(pu.subscribe));
