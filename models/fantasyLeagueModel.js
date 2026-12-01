@@ -1,0 +1,44 @@
+const mongoose = require("mongoose");
+const { SLOTS } = require("../config/os/fantasyLeague");
+
+// A player on a team: ESPN's player id, a copy of who they are (so the roster shows without ESPN), and their slot.
+const playerSchema = new mongoose.Schema(
+  {
+    playerId: { type: Number, required: true },
+    name: { type: String, trim: true, maxlength: 120, default: "" },
+    position: { type: String, trim: true, maxlength: 6, default: "" },
+    proTeam: { type: String, trim: true, maxlength: 6, default: "" },
+    slot: { type: String, enum: SLOTS, default: "BE" },
+  },
+  { _id: false },
+);
+
+const teamSchema = new mongoose.Schema({
+  name: { type: String, trim: true, maxlength: 80, required: true },
+  mine: { type: Boolean, default: false },
+  players: { type: [playerSchema], default: [] },
+});
+
+// An NFL fantasy league you play in: its settings, every team's roster, and who you play each week.
+const leagueSchema = new mongoose.Schema(
+  {
+    owner: { type: mongoose.Schema.Types.ObjectId, ref: "OsUser", required: true, index: true },
+    name: { type: String, trim: true, maxlength: 120, required: true },
+    platform: { type: String, trim: true, maxlength: 40, default: "ESPN" },
+    teamCount: { type: Number, min: 2, max: 32, default: 8 },
+    scoringId: { type: Number, enum: [1, 3, 4], default: 3 },
+    scoringType: { type: String, trim: true, maxlength: 120, default: "" },
+    slots: { type: Object, default: {} }, // QB, RB, WR, TE, FLEX, DST, K, BE, IR → how many
+    maxes: { type: Object, default: {} }, // most of a position on one roster
+    regularSeasonWeeks: { type: Number, min: 1, max: 18, default: 13 },
+    playoffTeams: { type: Number, min: 0, max: 16, default: 4 },
+    playoffRounds: { type: [Number], default: [2, 2] }, // weeks in each playoff round
+    tradeDeadline: { type: Date, default: null },
+    rules: { type: [String], default: [] },
+    teams: { type: [teamSchema], default: [] },
+    schedule: { type: [{ week: Number, teamId: String, _id: false }], default: [] }, // your opponent each week
+  },
+  { timestamps: true },
+);
+
+module.exports = mongoose.models.FantasyLeague || mongoose.model("FantasyLeague", leagueSchema);

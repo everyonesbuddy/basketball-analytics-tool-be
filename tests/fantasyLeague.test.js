@@ -1,0 +1,121 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const L = require("../utils/os/fantasyLeague");
+const { PRESET } = require("../config/os/fantasyLeague");
+
+// A made-up pool: weekly projections for week 13 (and 14/15 for the playoffs).
+let nextId = 1;
+const P = (name, position, pts, extra = {}) => ({
+  id: nextId++,
+  name,
+  position,
+  team: { abbreviation: "NFL" },
+  ownershipPct: 50,
+  weeklySplits: [
+    { scoringPeriodId: 11, isProjection: false, appliedTotal: pts },
+    { scoringPeriodId: 12, isProjection: false, appliedTotal: pts },
+    ...[13, 14, 15].map((w) => ({ scoringPeriodId: w, isProjection: true, appliedTotal: pts })),
+  ],
+  ...extra,
+});
+
+function league() {
+  nextId = 1;
+  const filler = Array.from({ length: 60 }, (_, i) => P(`Filler ${i}`, ["QB", "RB", "WR", "TE", "K", "DST"][i % 6], 1));
+  const me = [P("My QB", "QB", 20), P("My RB1", "RB", 15), P("My RB2", "RB", 8), P("My WR1", "WR", 16), P("My WR2", "WR", 11), P("My TE", "TE", 6), P("Bench WR", "WR", 13), P("My K", "K", 8), P("My DST", "DST", 7), P("Hurt RB", "RB", 18, { injuryStatus: "OUT" })];
+  const them = [P("Their QB", "QB", 18), P("Their RB1", "RB", 17), P("Their RB2", "RB", 14), P("Their WR1", "WR", 12), P("Their WR2", "WR", 10), P("Their TE", "TE", 12), P("Their bench TE", "TE", 9), P("Their K", "K", 7), P("Their DST", "DST", 6), P("Their WR3", "WR", 9.5)];
+  // A bye: projected for other weeks, not week 13.
+  const bye = P("Bye WR", "WR", 14);
+  bye.weeklySplits = bye.weeklySplits.filter((s) => s.scoringPeriodId !== 13);
+  const freeAgents = [P("Free TE", "TE", 10), P("Free K", "K", 9.5)];
+  const pool = [...me, ...them, bye, ...freeAgents, ...filler];
+  const slot = (p, s) => ({ playerId: p.id, name: p.name, position: p.position, slot: s });
+  const lg = {
+    ...L.fromPreset(),
+    teams: [
+      { _id: "a", name: "Mine", mine: true, players: [slot(me[0], "QB"), slot(me[1], "RB"), slot(me[9], "RB"), slot(me[3], "WR"), slot(me[4], "WR"), slot(me[5], "TE"), slot(me[2], "FLEX"), slot(me[6], "BE"), slot(me[7], "K"), slot(me[8], "DST"), slot(bye, "BE")] },
+      { _id: "b", name: "Them", players: them.map((p, i) => slot(p, ["QB", "RB", "RB", "WR", "WR", "TE", "BE", "K", "DST", "FLEX"][i])) },
+    ],
+  };
+  return { lg, pool, me, them, bye };
+}
+
+test("preset: your league's slots, size, playoffs and deadline", () => {
+  const lg = L.fromPreset();
+  assert.equal(lg.teamCount, 8);
+  assert.equal(lg.scoringId, 3);
+  assert.deepEqual(lg.slots, { QB: 1, RB: 2, WR: 2, TE: 1, FLEX: 1, DST: 1, K: 1, BE: 7, IR: 1 });
+  assert.equal(Object.values(lg.slots).reduce((a, b) => a + b, 0), 17, "16 on the roster plus 1 IR");
+  assert.equal(lg.teams.length, 8);
+  assert.equal(lg.tradeDeadline, PRESET.tradeDeadline);
+});
+
+test("matchup weeks: regular season is one week; each playoff round is two", () => {
+  const lg = L.fromPreset();
+  assert.deepEqual(L.matchupWeeks(lg, 13).weeks, [13]);
+  assert.match(L.matchupWeeks(lg, 13).label, /last week of the regular season/);
+  assert.deepEqual(L.matchupWeeks(lg, 14).weeks, [14, 15]);
+  assert.deepEqual(L.matchupWeeks(lg, 15).weeks, [14, 15]);
+  assert.deepEqual(L.matchupWeeks(lg, 16).weeks, [16, 17]);
+  assert.match(L.matchupWeeks(lg, 17).label, /^Championship/);
+});
+
+test("projections: weekly when ESPN has it, a bye is 0, out is 0, otherwise recent form", () => {
+  const { pool, me, bye } = league();
+  assert.equal(L.weekProjection(me[0], 13, { hasWeek: true }).points, 20);
+  assert.equal(L.weekProjection(bye, 13, { hasWeek: true }).source, "no_game");
+  assert.equal(L.weekProjection(me[9], 13, { hasWeek: true }).source, "out");
+  assert.equal(L.weekProjection(me[0], 16, { hasWeek: false }).source, "recent");
+  assert.equal(L.poolHasWeek(pool, 13), true);
+});
+
+test("best lineup fills your slots, FLEX last, and never starts the hurt or bye player", () => {
+  const { lg, pool } = league();
+  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
+  const names = r.mine.starters.map((s) => `${s.slot}:${s.player?.name}`);
+  assert.deepEqual(names, ["QB:My QB", "RB:My RB1", "RB:My RB2", "WR:My WR1", "WR:Bench WR", "TE:My TE", "FLEX:My WR2", "DST:My DST", "K:My K"]);
+  assert.equal(r.mine.total, 20 + 15 + 8 + 16 + 13 + 6 + 11 + 7 + 8);
+  // You started the hurt RB: the fix is to start the bench WR instead.
+  assert.equal(r.moves.moves.length, 1);
+  assert.equal(r.moves.moves[0].start.name, "Bench WR");
+  assert.equal(r.moves.moves[0].sit.name, "Hurt RB");
+  assert.match(r.moves.moves[0].why, /Out/);
+  assert.ok(r.ideas[0].startsWith("Fix your lineup first"));
+});
+
+test("head-to-head, league ranks, free agents, trade ideas", () => {
+  const { lg, pool } = league();
+  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
+  const te = r.edges.find((e) => e.slot === "TE");
+  assert.equal(te.edge, "theirs");
+  assert.equal(te.diff, -6);
+  assert.ok(r.chance > 0 && r.chance < 100);
+  assert.equal(r.margin, Math.round((r.mine.total - r.theirs.total) * 10) / 10);
+  assert.ok(r.mine.weak.some((w) => w.position === "TE"), "TE is a weakness in this league");
+  const teAdd = r.adds.find((a) => a.position === "TE");
+  assert.equal(teAdd.options[0].name, "Free TE", "the free TE beats your starter");
+  assert.equal(teAdd.replace.name, "My TE");
+  assert.ok(!r.adds.some((a) => a.options.some((o) => /^(My|Their)/.test(o.name))), "rostered players aren't free agents");
+  assert.equal(r.trades[0]?.get.name, "Their bench TE", "their bench TE would start for you");
+  assert.equal(r.deadlinePassed, false);
+  const after = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-03T12:00:00Z") });
+  assert.equal(after.deadlinePassed, true);
+  assert.ok(!after.ideas.some((i) => i.startsWith("Trade idea")), "no trade ideas after the deadline");
+});
+
+test("playoff matchups add up both weeks", () => {
+  const { lg, pool } = league();
+  const r = L.analyzeMatchup({ league: lg, pool, week: 14, mineId: "a", oppId: "b" });
+  assert.deepEqual(r.weeks, [14, 15]);
+  assert.equal(r.mine.starters[0].player.points, 40, "the QB's two weeks");
+  assert.equal(r.trades.length, 0, "no trades in the playoffs");
+});
+
+test("roster problems: position maximums, slot counts and who can play where", () => {
+  const lg = L.fromPreset();
+  const tes = Array.from({ length: 4 }, (_, i) => ({ playerId: i + 1, name: `TE ${i}`, position: "TE", slot: "BE" }));
+  assert.ok(L.rosterProblems(tes, lg).some((p) => /4 TEs; the league allows 3/.test(p)));
+  assert.ok(L.rosterProblems([{ playerId: 9, name: "A QB", position: "QB", slot: "FLEX" }], lg).some((p) => /can't play FLEX/.test(p)));
+  assert.ok(L.rosterProblems([1, 2, 3].map((i) => ({ playerId: i, name: `RB ${i}`, position: "RB", slot: "RB" })), lg).some((p) => /3 players in RB/.test(p)));
+  assert.deepEqual(L.rosterProblems([{ playerId: 1, name: "RB", position: "RB", slot: "FLEX" }], lg), []);
+});
