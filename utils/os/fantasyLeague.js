@@ -84,6 +84,17 @@ function weekProjection(p, week, { hasWeek = false, byes = null } = {}) {
   return avg !== null ? { points: round(avg), source: "season", ...status } : { points: 0, source: "none", ...status };
 }
 
+/**
+ * What a player is worth a game for the rest of the season: ESPN's season
+ * projection per game, else recent form. IR, out for the season or
+ * suspended counts 0.
+ */
+function perGame(p, week) {
+  if (["INJURY_RESERVE", "SUSPENSION"].includes(p.injuryStatus)) return 0;
+  const avg = num(p.projectedAverage) ?? (num(p.projectedTotal) !== null ? p.projectedTotal / 17 : null);
+  return round(avg ?? recentAverage(p, week) ?? 0);
+}
+
 /** A player's projection over a whole matchup (one week, or both weeks of a playoff round). */
 function matchupProjection(p, weeks, hasWeekBy, byes = null) {
   const per = weeks.map((w) => ({ week: w, ...weekProjection(p, w, { hasWeek: hasWeekBy.get(w), byes }) }));
@@ -278,19 +289,28 @@ function flags(lineup) {
   return out;
 }
 
+/** One lineup swap in words: why the starter sits, and what the replacement is projected for. */
+function swapText(m) {
+  const start = `${m.start.name} (${m.start.points ?? 0})`;
+  if (!m.sit) return `Start ${start} in your open slot.`;
+  if (m.sit.noGame) return `${m.sit.name} is on bye (0): start ${start} in his place.`;
+  if (m.sit.injury && (m.sit.points || 0) === 0) return `${m.sit.name} is ${m.sit.injury} (0): start ${start} in his place.`;
+  return `Start ${start} instead of ${m.sit.name} (${m.sit.points ?? 0}).`;
+}
+
 /**
  * Plain-language plan for the matchup: where you're favored, what to fix,
  * who to watch on their side.
  */
 function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance }) {
   const out = [];
-  if (moves.moves.length) out.push(`Fix your lineup first: ${moves.moves.map((m) => `start ${m.start.name}${m.sit ? ` over ${m.sit.name}` : ""}`).join("; ")} (+${moves.gain} projected).`);
+  if (moves.moves.length) out.push(`Fix your lineup first: ${moves.moves.map(swapText).join(" ")} That's +${moves.gain} to your projected score.`);
   const theirs = edges.filter((e) => e.edge === "theirs").sort((a, b) => a.diff - b.diff);
   const mine = edges.filter((e) => e.edge === "mine").sort((a, b) => b.diff - a.diff);
   if (mine.length) out.push(`Your edge: ${mine.slice(0, 3).map((e) => `${e.slot} (${e.mine?.name}, +${e.diff})`).join(", ")}.`);
   if (theirs.length) out.push(`Their edge: ${theirs.slice(0, 3).map((e) => `${e.slot} (${e.theirs?.name}, +${Math.abs(e.diff)})`).join(", ")}.`);
   const best = adds.flatMap((a) => a.options.map((o) => ({ ...o, replace: a.replace }))).sort((a, b) => b.gain - a.gain)[0];
-  if (best) out.push(`Best free agent: ${best.name} (${best.position}, ${best.points}) over ${best.replace?.name || "an empty slot"}, +${best.gain}. Waivers take a day, so put the claim in early.`);
+  if (best) out.push(`Best free agent for this game: ${best.name} (${posName(best.position)}, ${best.points}) instead of ${best.replace ? `${best.replace.name} (${best.replace.points ?? 0})` : "an empty slot"}, +${best.gain}. Waivers take a day, so put the claim in early.`);
   if (chance < 40) out.push(`You're the underdog (${chance}%). Upside plays over safe ones: a player with a big ceiling helps more than a steady floor.`);
   else if (chance > 60) out.push(`You're favored (${chance}%). Play it safe: start the steady players and avoid risky game-time decisions.`);
   else out.push(`It's close (${chance}%). Settle every questionable starter before kickoff; one swap can decide it.`);
@@ -300,6 +320,75 @@ function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance })
   if (me.flags.some((f) => f.kind === "empty")) out.push("You have an empty starting slot: fill it from free agents before kickoff.");
   return out;
 }
+
+/**
+ * Where to improve, written out. For this game: the lineup swaps, then free
+ * agents who beat a starter this week. For the rest of the season: your
+ * positions in the league's bottom half by per-game value (byes don't
+ * count against you here), each with free agents and trade targets who'd
+ * start for you.
+ */
+function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline }) {
+  // This game.
+  const game = [];
+  for (const m of moves.moves) game.push({ kind: "lineup", position: m.start.position, text: swapText(m), options: [] });
+  for (const a of adds) {
+    const best = a.options[0];
+    game.push({
+      kind: "add",
+      position: a.position,
+      text: a.replace ? `${posName(a.position)}: ${a.replace.name} is projected ${a.replace.points ?? 0}${a.replace.noGame ? " (bye)" : ""}. Adding ${best.name} (${best.points}) is +${best.gain} for this game.` : `${posName(a.position)}: nobody to start. Add ${best.name} (${best.points}).`,
+      options: a.options,
+    });
+  }
+
+  // The rest of the season: each team's best lineup by per-game value.
+  const season = lineups.filter((l) => l.players.length).map((l) => ({ ...l, lineup: bestLineup(l.players.map((p) => ({ ...p, proj: { ...p.proj, points: p.perGame, out: p.perGame === 0 && p.proj?.out } })), l.lineupSlots) }));
+  const ranks = leagueRanks(season);
+  const mine = season.find((l) => l.teamId === me.teamId);
+  const myRanks = ranks.get(me.teamId) || {};
+  const league = [];
+  if (mine) {
+    const weak = POSITIONS.map((pos) => ({ pos, ...myRanks[pos] })).filter((r) => r.rank && r.rank > Math.ceil(r.of / 2) && r.points < r.avg).sort((a, b) => a.points - a.avg - (b.points - b.avg));
+    for (const r of weak) {
+      const starters = mine.lineup.starters.filter((s) => s.player?.position === r.pos).map((s) => s.player);
+      const worst = starters.sort((a, b) => (a.perGame || 0) - (b.perGame || 0))[0] || null;
+      const floor = worst?.perGame || 0;
+      const fa = freeAgents
+        .filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 0.5)
+        .sort((a, b) => (b.perGame || 0) - (a.perGame || 0))
+        .slice(0, 3)
+        .map((p) => ({ ...brief(p), perGame: p.perGame, gain: round((p.perGame || 0) - floor) }));
+      const trades = deadlinePassed || phase !== "regular"
+        ? []
+        : season
+            .filter((l) => l.teamId !== me.teamId)
+            .flatMap((l) => l.lineup.bench.filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 1).map((p) => ({ team: l.name, teamId: l.teamId, player: { ...brief(p), perGame: p.perGame }, gain: round((p.perGame || 0) - floor) })))
+            .sort((a, b) => b.gain - a.gain)
+            .slice(0, 3);
+      const gap = round(r.avg - r.points);
+      const how = [];
+      if (fa.length) how.push(`add ${fa.map((p) => `${p.name} (${p.perGame} a game)`).join(" or ")}`);
+      if (trades.length) how.push(`trade for ${trades.map((t) => `${t.player.name} (${t.player.perGame} a game, on ${t.team}'s bench)`).join(" or ")}`);
+      league.push({
+        position: r.pos,
+        rank: r.rank,
+        of: r.of,
+        points: r.points,
+        avg: r.avg,
+        gap,
+        replace: worst ? { ...brief(worst), perGame: worst.perGame } : null,
+        text: `${posName(r.pos)} is ${ordinal(r.rank)} of ${r.of} in the league: your starters project ${r.points} a game, ${gap} under the league average.${worst ? ` ${worst.name} (${worst.perGame} a game) is the one to upgrade.` : ""} ${how.length ? `To fix it, ${how.join(", or ")}.` : "No free agent or bench player on another team is clearly better right now; watch the waiver wire."}`,
+        freeAgents: fa,
+        trades,
+      });
+    }
+  }
+  const tradeNote = phase !== "regular" ? "Trades are closed in the playoffs." : deadlinePassed ? "The trade deadline has passed, so the fixes are free agents." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
+  return { game, league, tradeNote };
+}
+const posName = (p) => (p === "DST" ? "D/ST" : p);
+const ordinal = (n) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 
 /**
  * The whole report for one matchup: both lineups, the head-to-head, league
@@ -324,11 +413,12 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
         slot: tp.slot || "BE",
         ownershipPct: p?.ownershipPct ?? null,
         proj: p ? matchupProjection(p, weeks, hasWeekBy, byes) : { points: 0, source: "none", weeks: [] },
+        perGame: p ? perGame(p, week) : 0,
       };
     });
   const lineups = (league.teams || []).map((t) => {
     const players = teamPlayers(t);
-    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), players, lineup: bestLineup(players, league.slots) };
+    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), players, lineupSlots: league.slots, lineup: bestLineup(players, league.slots) };
   });
   const me = lineups.find((l) => l.teamId === String(mineId));
   const them = lineups.find((l) => l.teamId === String(oppId));
@@ -336,7 +426,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
   const ranks = leagueRanks(lineups.filter((l) => l.players.length));
   const freeAgents = pool
     .filter((p) => !rostered.has(Number(p.id)) && POSITIONS.includes(p.position))
-    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, team: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, proj: matchupProjection(p, weeks, hasWeekBy, byes) }));
+    .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, team: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, proj: matchupProjection(p, weeks, hasWeekBy, byes), perGame: perGame(p, week) }));
   const deadline = league.tradeDeadline ? new Date(league.tradeDeadline) : null;
   const deadlinePassed = Boolean(deadline && now > deadline);
   const edges = slotEdges(me.lineup, them.lineup);
@@ -374,6 +464,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     tradeDeadline: deadline ? deadline.toISOString() : null,
     deadlinePassed,
     ideas: ideas({ me: mine, them: theirs, edges, moves, adds, trades, deadlinePassed, chance }),
+    improve: improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline }),
     league: lineups.map((l) => ({ teamId: l.teamId, name: l.name, mine: l.mine, total: l.lineup.total, players: l.players.length })).sort((a, b) => b.total - a.total),
   };
 }

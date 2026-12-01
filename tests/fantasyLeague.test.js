@@ -140,3 +140,20 @@ test("byes come from the NFL schedule, even when ESPN projects 0 for the week", 
   assert.deepEqual(pr.byeWeeks, [15]);
   assert.equal(pr.noGame, false);
 });
+
+test("the lineup fix says why, and where to improve covers this game and the season", () => {
+  const { lg, pool } = league();
+  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
+  assert.match(r.ideas[0], /Hurt RB is Out \(0\): start Bench WR \(13\) in his place\. That's \+[\d.]+ to your projected score\./);
+  const game = r.improve.game;
+  assert.equal(game[0].kind, "lineup");
+  const te = game.find((g) => g.kind === "add" && g.position === "TE");
+  assert.match(te.text, /^TE: My TE is projected 6\. Adding Free TE \(10\) is \+4 for this game\./);
+  // For the season, TE is your weak spot; the fixes are the free TE and their bench TE.
+  const season = r.improve.league.find((x) => x.position === "TE");
+  assert.ok(season, "TE is a season-long weakness");
+  assert.equal(season.freeAgents[0].name, "Free TE");
+  assert.equal(season.trades[0].player.name, "Their bench TE");
+  assert.match(season.text, /To fix it, add Free TE \(10 a game\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
+  assert.match(r.improve.tradeNote, /Trades close Dec 2/);
+});
