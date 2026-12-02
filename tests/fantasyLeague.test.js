@@ -80,7 +80,7 @@ test("best lineup fills your slots, FLEX last, and never starts the hurt or bye 
   assert.equal(r.moves.moves[0].start.name, "Bench WR");
   assert.equal(r.moves.moves[0].sit.name, "Hurt RB");
   assert.match(r.moves.moves[0].why, /Out/);
-  assert.ok(r.ideas[0].startsWith("Fix your lineup first"));
+  assert.ok(r.ideas[0].startsWith("Lineup changes to consider"));
 });
 
 test("head-to-head, league ranks, free agents, trade ideas", () => {
@@ -144,17 +144,17 @@ test("byes come from the NFL schedule, even when ESPN projects 0 for the week", 
 test("the lineup fix says why, and where to improve covers this game and the season", () => {
   const { lg, pool } = league();
   const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
-  assert.match(r.ideas[0], /Hurt RB is Out \(0\): move My WR2 from WR to FLEX and My RB2 from FLEX to RB, and start Bench WR \(13\) at WR\. That's \+[\d.]+ to your projected score\./);
+  assert.match(r.ideas[0], /Hurt RB is Out \(0\): move My WR2 from WR to FLEX and My RB2 from FLEX to RB, and start Bench WR \(13\) at WR\. About \+[\d.]+ to your projected score\./);
   const game = r.improve.game;
   assert.equal(game[0].kind, "lineup");
   const te = game.find((g) => g.kind === "add" && g.position === "TE");
-  assert.match(te.text, /^TE: My TE is projected 6\. Add Free TE \(10\), \+4 for this game\. You have an open roster spot, so no drop needed\./);
+  assert.match(te.text, /^TE: My TE is projected 6\. Free TE \(10\) could be about \+4 for this game\. You have an open roster spot, so no drop needed\./);
   // For the season, TE is your weak spot; the fixes are the free TE and their bench TE.
   const season = r.improve.league.find((x) => x.position === "TE");
   assert.ok(season, "TE is a season-long weakness");
   assert.equal(season.freeAgents[0].name, "Free TE");
   assert.equal(season.trades[0].player.name, "Their bench TE");
-  assert.match(season.text, /To fix it, add Free TE \(10 a game\) \(you have an open roster spot\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
+  assert.match(season.text, /Potential fixes: add Free TE \(10 a game\) \(you have an open roster spot\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
   assert.match(r.improve.tradeNote, /Trades close Dec 2/);
 });
 
@@ -168,7 +168,7 @@ test("strengths: where you beat them this game, and your strong positions for th
   // QB 20 vs 18 a game: top half and above average.
   const qb = r.improve.strong.find((x) => x.position === "QB");
   assert.ok(qb);
-  assert.match(qb.text, /^QB is 1st of 2 in the league: your starters project 20 a game, 1 above the league average \(My QB\)\. Don't touch it\.$/);
+  assert.match(qb.text, /^QB is 1st of 2 in the league: your starters project 20 a game, 1 above the league average \(My QB\)\. Probably best left alone\.$/);
   assert.ok(!r.improve.strong.some((x) => r.improve.league.some((y) => y.position === x.position)), "a position is strong or weak, never both");
 });
 
@@ -285,7 +285,7 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   assert.deepEqual(names(plan.droppable), ["Eagles DST", "Charbonnet", "Stevens", "Moore"], "the cut line: upgrades waiting, then the second K");
   // Deebo is spoken for (he's the swap for Moore), so Williams isn't "replaceable by Deebo": with no other WR free, he's cover.
   assert.ok(plan.swaps.some((x) => x.drop.name === "Moore" && x.add.name === "Deebo"));
-  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Aubrey is your long-term one/);
+  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Looks like a streamer: a second K, and Aubrey looks like your long-term one/);
   const all = [plan.untouchable, plan.core, plan.depth, plan.chips, plan.droppable].flat().map((x) => x.name).sort();
   assert.deepEqual(all, players.map((p) => p.name).sort(), "every player in exactly one tier");
 
@@ -293,7 +293,7 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   const strongWr = { ...weakWr, WR: R(2, 44, 36) };
   const open = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas.filter((f) => f.position !== "WR"), league: lg, phase: "regular", deadlinePassed: false, ranks: strongWr });
   assert.deepEqual(names(open.chips).sort(), ["Moore", "Williams"]);
-  assert.match(open.chips[0].why, /Surplus: you're 2nd of 8 at WR.*Trade him for a starter where you're thin\./);
+  assert.match(open.chips[0].why, /Surplus: you're 2nd of 8 at WR.*A potential trade chip for a starter where you're thin\./);
   // A handcuff: a bench RB from your starting RB's NFL team is protected.
   const cuffed = players.map((p) => (p.name === "Charbonnet" ? { ...p, team: "CAR" } : p));
   const withCuff = L.rosterPlan({ mine: { ...mine, players: cuffed, lineup: L.bestLineup(cuffed, lg.slots) }, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
