@@ -80,7 +80,7 @@ test("best lineup fills your slots, FLEX last, and never starts the hurt or bye 
   assert.equal(r.moves.moves[0].start.name, "Bench WR");
   assert.equal(r.moves.moves[0].sit.name, "Hurt RB");
   assert.match(r.moves.moves[0].why, /Out/);
-  assert.ok(r.ideas[0].startsWith("Fix your lineup first"));
+  assert.ok(r.ideas[0].startsWith("Lineup changes to consider"));
 });
 
 test("head-to-head, league ranks, free agents, trade ideas", () => {
@@ -144,17 +144,17 @@ test("byes come from the NFL schedule, even when ESPN projects 0 for the week", 
 test("the lineup fix says why, and where to improve covers this game and the season", () => {
   const { lg, pool } = league();
   const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
-  assert.match(r.ideas[0], /Hurt RB is Out \(0\): move My WR2 from WR to FLEX and My RB2 from FLEX to RB, and start Bench WR \(13\) at WR\. That's \+[\d.]+ to your projected score\./);
+  assert.match(r.ideas[0], /Hurt RB is Out \(0\): move My WR2 from WR to FLEX and My RB2 from FLEX to RB, and start Bench WR \(13\) at WR\. About \+[\d.]+ to your projected score\./);
   const game = r.improve.game;
   assert.equal(game[0].kind, "lineup");
   const te = game.find((g) => g.kind === "add" && g.position === "TE");
-  assert.match(te.text, /^TE: My TE is projected 6\. Add Free TE \(10\), \+4 for this game\. You have an open roster spot, so no drop needed\./);
+  assert.match(te.text, /^TE: My TE is projected 6\. Free TE \(10\) could be about \+4 for this game\. You have an open roster spot, so no drop needed\./);
   // For the season, TE is your weak spot; the fixes are the free TE and their bench TE.
   const season = r.improve.league.find((x) => x.position === "TE");
   assert.ok(season, "TE is a season-long weakness");
   assert.equal(season.freeAgents[0].name, "Free TE");
   assert.equal(season.trades[0].player.name, "Their bench TE");
-  assert.match(season.text, /To fix it, add Free TE \(10 a game\) \(you have an open roster spot\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
+  assert.match(season.text, /Potential fixes: add Free TE \(10 a game\) \(you have an open roster spot\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
   assert.match(r.improve.tradeNote, /Trades close Dec 2/);
 });
 
@@ -168,7 +168,7 @@ test("strengths: where you beat them this game, and your strong positions for th
   // QB 20 vs 18 a game: top half and above average.
   const qb = r.improve.strong.find((x) => x.position === "QB");
   assert.ok(qb);
-  assert.match(qb.text, /^QB is 1st of 2 in the league: your starters project 20 a game, 1 above the league average \(My QB\)\. Don't touch it\.$/);
+  assert.match(qb.text, /^QB is 1st of 2 in the league: your starters project 20 a game, 1 above the league average \(My QB\)\. Probably best left alone\.$/);
   assert.ok(!r.improve.strong.some((x) => r.improve.league.some((y) => y.position === x.position)), "a position is strong or weak, never both");
 });
 
@@ -248,41 +248,54 @@ test("lineup fixes pair players by slot: a kicker only for a kicker", () => {
   assert.equal(m.moves[0].start.name, "Charbonnet", "biggest first");
 });
 
-test("roster tiers: Allen and Aubrey are core, one top backup per position, the rest chips or droppable", () => {
-  const pl = (playerId, name, position, slot, perGame, ownershipPct, extra = {}) => ({ playerId, name, position, slot, perGame, ownershipPct, proj: { points: perGame, ...extra } });
+test("GM tiers: untouchables, core starters, protected depth, trade chips, the cut line", () => {
+  const pl = (playerId, name, position, team, slot, perGame, ownershipPct) => ({ playerId, name, position, team, slot, perGame, ownershipPct, proj: { points: perGame } });
   const players = [
-    pl(1, "Josh Allen", "QB", "BE", 18.1, 99.8),
-    pl(2, "Jordan Love", "QB", "QB", 18.3, 70),
-    pl(3, "Hubbard", "RB", "RB", 24.6, 98),
-    pl(4, "Jeanty", "RB", "RB", 15.6, 99),
-    pl(5, "Henry", "RB", "FLEX", 14.7, 97),
-    pl(6, "Warren", "RB", "BE", 13.1, 80),
-    pl(7, "Charbonnet", "RB", "BE", 9.5, 45),
-    pl(8, "Golden", "WR", "WR", 16.9, 85),
-    pl(9, "Higgins", "WR", "WR", 15.6, 96),
-    pl(10, "McMillan", "WR", "BE", 14.3, 88),
-    pl(11, "Williams", "WR", "BE", 12.7, 60),
-    pl(12, "Moore", "WR", "BE", 12.5, 75),
-    pl(13, "McBride", "TE", "TE", 15.5, 99),
-    pl(14, "Aubrey", "K", "BE", 9.6, 95),
-    pl(15, "Stevens", "K", "K", 10.3, 8),
-    pl(16, "Eagles DST", "DST", "DST", 4.8, 60),
+    pl(1, "Josh Allen", "QB", "BUF", "BE", 18.1, 99.8),
+    pl(2, "Jordan Love", "QB", "GB", "QB", 18.3, 70),
+    pl(3, "Hubbard", "RB", "CAR", "RB", 24.6, 98),
+    pl(4, "Jeanty", "RB", "LV", "RB", 15.6, 99),
+    pl(5, "Henry", "RB", "BAL", "FLEX", 14.7, 97),
+    pl(6, "Warren", "RB", "PIT", "BE", 13.1, 80),
+    pl(7, "Charbonnet", "RB", "SEA", "BE", 9.5, 45),
+    pl(8, "Golden", "WR", "GB", "WR", 16.9, 85),
+    pl(9, "Higgins", "WR", "CIN", "WR", 15.6, 96),
+    pl(10, "McMillan", "WR", "CAR", "BE", 14.3, 88),
+    pl(11, "Williams", "WR", "DET", "BE", 12.7, 60),
+    pl(12, "Moore", "WR", "BUF", "BE", 12.5, 75),
+    pl(13, "McBride", "TE", "ARI", "TE", 15.5, 99),
+    pl(14, "Aubrey", "K", "DAL", "BE", 9.6, 95),
+    pl(15, "Stevens", "K", "WSH", "K", 10.3, 8),
+    pl(16, "Eagles DST", "DST", "PHI", "DST", 4.8, 60),
   ];
-  const mine = { teamId: "a", players, lineup: L.bestLineup(players, L.fromPreset().slots) };
+  const lg = L.fromPreset();
+  const mine = { teamId: "a", players, lineup: L.bestLineup(players, lg.slots) };
   const other = { teamId: "b", name: "B", players: [], lineup: { starters: [{ slot: "WR", player: { perGame: 12.6 } }, { slot: "FLEX", player: { perGame: 11 } }], bench: [] } };
-  const plan = L.rosterPlan({ mine, season: [mine, other], freeAgents: [{ playerId: 99, name: "49ers DST", position: "DST", perGame: 9.8 }], league: L.fromPreset(), phase: "regular", deadlinePassed: true });
+  const R = (rank, points, avg) => ({ rank, of: 8, points, avg });
   const names = (xs) => xs.map((x) => x.name);
-  assert.ok(names(plan.core).includes("Josh Allen"), "a slump doesn't move Josh Allen");
-  assert.ok(names(plan.core).includes("Aubrey"), "the widely rostered kicker is the long-term one");
-  assert.ok(names(plan.droppable).includes("Stevens"), "the second kicker goes");
-  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Aubrey is your long-term one/);
-  assert.deepEqual(names(plan.swaps.map((x) => x.drop)), ["Eagles DST"]);
-  // One top backup per position as depth, the rest are chips (other teams would start them) or droppable.
-  assert.ok(names(plan.depth).includes("Warren"));
-  assert.ok(names(plan.depth).includes("McMillan"));
-  assert.ok(names(plan.depth).includes("Jordan Love"));
-  assert.ok(names(plan.chips).includes("Williams") && names(plan.chips).includes("Moore"));
-  assert.ok(names(plan.droppable).includes("Charbonnet"));
-  const all = [...plan.core, ...plan.depth, ...plan.chips, ...plan.droppable].map((x) => x.name).sort();
+  const fas = [{ playerId: 99, name: "49ers DST", position: "DST", perGame: 9.8 }, { playerId: 98, name: "Deebo", position: "WR", perGame: 15 }, { playerId: 97, name: "Etienne", position: "RB", perGame: 13.4 }];
+
+  // Your league: weak at WR and QB, strong at RB and TE.
+  const weakWr = { QB: R(5, 18.3, 19.5), RB: R(3, 54.9, 41.3), WR: R(6, 32.5, 40.6), TE: R(1, 15.5, 11.6), K: R(3, 10, 9), DST: R(8, 4.8, 7.7) };
+  const plan = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
+  assert.deepEqual(names(plan.untouchable).sort(), ["Golden", "Hubbard", "Josh Allen"], "your three best");
+  assert.deepEqual(names(plan.core).sort(), ["Aubrey", "Henry", "Higgins", "Jeanty", "McBride"]);
+  assert.deepEqual(names(plan.depth).sort(), ["Jordan Love", "McMillan", "Warren", "Williams"], "top backups at QB, WR and RB, and cover where you're thin");
+  assert.deepEqual(names(plan.chips), []);
+  assert.deepEqual(names(plan.droppable), ["Eagles DST", "Charbonnet", "Stevens", "Moore"], "the cut line: upgrades waiting, then the second K");
+  // Deebo is spoken for (he's the swap for Moore), so Williams isn't "replaceable by Deebo": with no other WR free, he's cover.
+  assert.ok(plan.swaps.some((x) => x.drop.name === "Moore" && x.add.name === "Deebo"));
+  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Looks like a streamer: a second K, and Aubrey looks like your long-term one/);
+  const all = [plan.untouchable, plan.core, plan.depth, plan.chips, plan.droppable].flat().map((x) => x.name).sort();
   assert.deepEqual(all, players.map((p) => p.name).sort(), "every player in exactly one tier");
+
+  // Strong at WR, and nothing as good on waivers: the extra WRs are trade chips (surplus to need).
+  const strongWr = { ...weakWr, WR: R(2, 44, 36) };
+  const open = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas.filter((f) => f.position !== "WR"), league: lg, phase: "regular", deadlinePassed: false, ranks: strongWr });
+  assert.deepEqual(names(open.chips).sort(), ["Moore", "Williams"]);
+  assert.match(open.chips[0].why, /Surplus: you're 2nd of 8 at WR.*A potential trade chip for a starter where you're thin\./);
+  // A handcuff: a bench RB from your starting RB's NFL team is protected.
+  const cuffed = players.map((p) => (p.name === "Charbonnet" ? { ...p, team: "CAR" } : p));
+  const withCuff = L.rosterPlan({ mine: { ...mine, players: cuffed, lineup: L.bestLineup(cuffed, lg.slots) }, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
+  assert.match(withCuff.depth.find((d) => d.name === "Charbonnet").why, /Handcuff to Hubbard/);
 });
