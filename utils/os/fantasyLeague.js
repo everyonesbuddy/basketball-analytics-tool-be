@@ -485,7 +485,45 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed, r
   chips.sort((a, b) => Number(b.best) - Number(a.best) || byValue(a, b));
   // When a pickup needs a spot: the cut line first, then the least valuable tradeable depth. Never above that.
   const dropOrder = [...droppable, ...[...chips].sort((a, b) => a.perGame - b.perGame).map((c) => ({ ...c, rank: 3 }))];
-  return { swaps, untouchable, core, depth, chips, droppable, cut: droppable, dropOrder, openSpots: Math.max(0, activeMax - active), tradesOpen, keep: [...untouchable, ...core, ...depth] };
+
+  // The roster as it lines up (starters, bench, IR), each player with one trade stance and his
+  // position's standing in the league. Starters come in lineup order; the bench most protected first.
+  const STANCES = {
+    untouchable: { label: "Untouchable", order: 0 },
+    upgrade: { label: tradesOpen ? "Never cut · trade only for a clear upgrade" : "Never cut", order: 1 },
+    cover: { label: "Never cut · keep as cover", order: 2 },
+    offers: { label: tradesOpen ? "Open to offers · keep if nothing good comes" : "Keep as depth (trades closed)", order: 3 },
+    swap: { label: "Swap for the waiver upgrade", order: 5 },
+    stream: { label: "Streamer · drop after this week", order: 6 },
+    package: { label: tradesOpen ? "Package in a trade if possible, otherwise cut" : "Cut when you need the spot (trades closed)", order: 4 },
+    ir: { label: "On IR · hold until he's back", order: 7 },
+    out: { label: "Out for the season · cut or move to IR", order: 8 },
+  };
+  const stanceOf = (x) => {
+    if (x.tier === "untouchable") return "untouchable";
+    if (x.tier === "core") return "upgrade";
+    if (x.tier === "depth") return x.slot === "IR" ? "ir" : "cover";
+    if (x.tier === "chips") return "offers";
+    if (x.rank === 0) return "out";
+    if (swapOut.has(x.playerId)) return "swap";
+    if (kd(x)) return "stream";
+    return "package";
+  };
+  const context = (pos) => {
+    const r = ranks?.[pos];
+    return r ? `${posName(pos)}: you're ${ordinal(r.rank)} of ${r.of} in the league` : "";
+  };
+  const slotOf = new Map(mineSeason.starters.filter((x) => x.player).map((x) => [x.player.playerId, x.slot]));
+  const all = [...untouchable, ...core, ...depth, ...chips, ...droppable].map((x) => {
+    const key = stanceOf(x);
+    return { ...x, stance: key, stanceLabel: STANCES[key].label, context: context(x.position), lineupSlot: slotOf.get(x.playerId) || null };
+  });
+  const groups = {
+    starters: all.filter((x) => x.lineupSlot && x.slot !== "IR").sort((a, b) => STARTING.indexOf(a.lineupSlot) - STARTING.indexOf(b.lineupSlot) || b.perGame - a.perGame),
+    bench: all.filter((x) => !x.lineupSlot && x.slot !== "IR").sort((a, b) => STANCES[a.stance].order - STANCES[b.stance].order || b.perGame - a.perGame),
+    ir: all.filter((x) => x.slot === "IR"),
+  };
+  return { swaps, groups, untouchable, core, depth, chips, droppable, cut: droppable, dropOrder, openSpots: Math.max(0, activeMax - active), tradesOpen, keep: [...untouchable, ...core, ...depth] };
 }
 
 /**
