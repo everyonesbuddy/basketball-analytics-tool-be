@@ -280,8 +280,11 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   const plan = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
   assert.deepEqual(names(plan.untouchable).sort(), ["Golden", "Hubbard", "Josh Allen"], "your three best");
   assert.deepEqual(names(plan.core).sort(), ["Aubrey", "Henry", "Higgins", "Jeanty", "McBride"]);
-  assert.deepEqual(names(plan.depth).sort(), ["Jordan Love", "McMillan", "Warren", "Williams"], "top backups at QB, WR and RB, and cover where you're thin");
-  assert.deepEqual(names(plan.chips), []);
+  assert.deepEqual(names(plan.depth).sort(), ["Jordan Love", "McMillan", "Warren"], "top backup at QB, WR and RB");
+  assert.deepEqual(names(plan.chips), ["Williams"], "bench value beyond your cover: tradeable depth");
+  // Every player carries a trade stance; with trades closed they say so.
+  assert.equal(plan.untouchable[0].trade, "Not available");
+  assert.equal(plan.droppable[0].trade, "Closed · first to go when you need a spot");
   assert.deepEqual(names(plan.droppable), ["Eagles DST", "Charbonnet", "Stevens", "Moore"], "the cut line: upgrades waiting, then the second K");
   // Deebo is spoken for (he's the swap for Moore), so Williams isn't "replaceable by Deebo": with no other WR free, he's cover.
   assert.ok(plan.swaps.some((x) => x.drop.name === "Moore" && x.add.name === "Deebo"));
@@ -293,7 +296,16 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   const strongWr = { ...weakWr, WR: R(2, 44, 36) };
   const open = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas.filter((f) => f.position !== "WR"), league: lg, phase: "regular", deadlinePassed: false, ranks: strongWr });
   assert.deepEqual(names(open.chips).sort(), ["Moore", "Williams"]);
-  assert.match(open.chips[0].why, /Surplus: you're 2nd of 8 at WR.*A potential trade chip for a starter where you're thin\./);
+  assert.match(open.chips[0].why, /surplus at WR, where you're 2nd of 8/);
+  assert.equal(open.chips[0].trade, "Open to offers");
+  assert.equal(open.droppable.find((d) => d.name === "Stevens").trade, "Package him in a trade first; cut him if nothing comes");
+  assert.equal(open.core[0].trade, "Only for a clear upgrade");
+
+  // Widely rostered bench players aren't "starters": they're cover or tradeable depth, never the cut line.
+  const famous = players.map((p) => (["Williams", "Moore"].includes(p.name) ? { ...p, ownershipPct: 94 } : p));
+  const fp = L.rosterPlan({ mine: { ...mine, players: famous, lineup: L.bestLineup(famous, lg.slots) }, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
+  assert.ok(!names(fp.core).includes("Moore") && !names(fp.core).includes("Williams"));
+  assert.ok(names(fp.chips).includes("Williams"));
   // A handcuff: a bench RB from your starting RB's NFL team is protected.
   const cuffed = players.map((p) => (p.name === "Charbonnet" ? { ...p, team: "CAR" } : p));
   const withCuff = L.rosterPlan({ mine: { ...mine, players: cuffed, lineup: L.bestLineup(cuffed, lg.slots) }, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
