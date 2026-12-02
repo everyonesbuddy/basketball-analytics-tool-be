@@ -172,22 +172,21 @@ test("strengths: where you beat them this game, and your strong positions for th
   assert.ok(!r.improve.strong.some((x) => r.improve.league.some((y) => y.position === x.position)), "a position is strong or weak, never both");
 });
 
-test("keep, trade or cut: a pickup comes with a drop, and never costs you a better player", () => {
+test("roster plan: swaps use each free agent once, a drop order not a cut list, no extra kicker", () => {
   nextId = 1000;
   const filler = Array.from({ length: 60 }, (_, i) => P(`Filler ${i}`, ["QB", "RB", "WR", "TE", "K", "DST"][i % 6], 1));
-  // A full roster (16 active): starters, real depth, a bench RB other teams would start, a dud, and a second kicker.
+  // Your situation: a full bench of decent players, one great WR on waivers.
   const mine = [
-    P("QB1", "QB", 20), P("RB1", "RB", 15), P("RB2", "RB", 12), P("WR1", "WR", 16), P("WR2", "WR", 14), P("TE1", "TE", 10), P("FLEX WR", "WR", 12),
-    P("Brandon Aubrey", "K", 10), P("Jags DST", "DST", 5),
-    P("Bench RB star", "RB", 13), P("Depth WR", "WR", 8), P("Dud WR", "WR", 2), P("Backup K", "K", 7), P("Depth RB", "RB", 7), P("Depth TE", "TE", 6), P("Backup QB", "QB", 12),
+    P("QB1", "QB", 20), P("RB1", "RB", 20), P("RB2", "RB", 16), P("WR1", "WR", 17), P("WR2", "WR", 16.6), P("TE1", "TE", 15), P("FLEX RB", "RB", 14.7),
+    P("Brandon Aubrey", "K", 10.3), P("Eagles DST", "DST", 6),
+    P("Backup QB", "QB", 16), P("WR bench A", "WR", 12.5), P("WR bench B", "WR", 13), P("WR bench C", "WR", 13.9), P("TE bench", "TE", 7.8), P("RB bench", "RB", 12.7),
   ];
-  // Other teams: thin at RB, so the bench RB would start for both.
-  const other = (tag) => [P(`${tag} QB`, "QB", 18), P(`${tag} RB1`, "RB", 9), P(`${tag} RB2`, "RB", 8), P(`${tag} WR1`, "WR", 12), P(`${tag} WR2`, "WR", 11), P(`${tag} TE`, "TE", 9), P(`${tag} FLEX`, "WR", 9), P(`${tag} K`, "K", 8), P(`${tag} DST`, "DST", 6)];
+  const other = (tag) => [P(`${tag} QB`, "QB", 22), P(`${tag} RB1`, "RB", 18), P(`${tag} RB2`, "RB", 17), P(`${tag} WR1`, "WR", 18), P(`${tag} WR2`, "WR", 17), P(`${tag} TE`, "TE", 12), P(`${tag} FLEX`, "WR", 16), P(`${tag} K`, "K", 9), P(`${tag} DST`, "DST", 7)];
   const b = other("B");
   const c = other("C");
-  const fas = [P("Stevens K", "K", 10.6), P("Free WR", "WR", 5), P("Eagles DST", "DST", 9)];
+  const fas = [P("Deebo", "WR", 15), P("Stevens K", "K", 10.8), P("Bucs DST", "DST", 8), P("Strange TE", "TE", 9.5)];
   const pool = [...mine, ...b, ...c, ...fas, ...filler];
-  const slots = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "K", "DST", "BE", "BE", "BE", "BE", "BE", "BE", "BE"];
+  const slots = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "K", "DST", "BE", "BE", "BE", "BE", "BE", "BE"];
   const lg = {
     ...L.fromPreset(),
     teams: [
@@ -196,23 +195,31 @@ test("keep, trade or cut: a pickup comes with a drop, and never costs you a bett
       { _id: "c", name: "C", players: c.map((p, i) => ({ playerId: p.id, name: p.name, position: p.position, slot: slots[i] })) },
     ],
   };
-  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
+  const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-03T12:00:00Z") });
   const plan = r.improve.plan;
-  assert.equal(plan.openSpots, 0);
-  assert.ok(plan.keep.some((k) => k.name === "Brandon Aubrey"), "Aubrey is a keeper");
-  // The 13-a-game RB wins your FLEX, so he's a keeper; the 12-a-game WR he pushes to the bench would start for both other teams.
-  assert.ok(plan.keep.some((k) => k.name === "Bench RB star"));
-  assert.ok(plan.chips.some((x) => x.name === "FLEX WR"), "would start for both other teams: trade chip");
-  assert.ok(!plan.cut.some((x) => plan.chips.some((y) => y.name === x.name)), "a chip is never a cut");
-  assert.equal(plan.cut[0].name, "Backup K", "a second kicker goes first (lowest value)");
-  assert.ok(plan.cut.some((x) => x.name === "Dud WR"), "no better than waivers: cut");
-  // +0.6 at kicker over Aubrey: not worth a roster move.
-  assert.ok(!r.improve.game.some((g) => g.position === "K"), "no kicker pickup for +0.6");
-  assert.ok(!r.improve.league.some((x) => x.freeAgents.some((f) => f.position === "K")), "nor for the season");
-  // D/ST +4: worth it, and the drop is a cut, never Aubrey or a chip.
-  const dst = r.improve.game.find((g) => g.position === "DST");
-  assert.ok(dst);
-  assert.equal(dst.drop.name, "Backup K");
-  assert.match(dst.text, /Drop Backup K \(K, 7 a game\)\./);
-  assert.ok(r.adds.every((a) => a.drop && a.drop.name !== "Brandon Aubrey"));
+  assert.equal(plan.openSpots, 1, "15 of 16");
+  // Deebo is better than three of your bench WRs, but he's one player: one swap, for your worst WR.
+  const wrSwaps = plan.swaps.filter((x) => x.add.position === "WR");
+  assert.equal(wrSwaps.length, 1);
+  assert.equal(wrSwaps[0].drop.name, "WR bench A");
+  assert.equal(wrSwaps[0].add.name, "Deebo");
+  // Not better by enough: no swap. The backup QB isn't touched (no better QB free).
+  assert.ok(!plan.swaps.some((x) => x.drop.name === "Backup QB"));
+  assert.ok(!plan.swaps.some((x) => x.add.position === "K"), "10.8 vs Aubrey's 10.3: keep Aubrey");
+  assert.ok(plan.swaps.some((x) => x.add.name === "Bucs DST" && x.drop.name === "Eagles DST"), "D/ST +2 a game: swap them");
+  // The drop order is an order: worst depth first.
+  assert.equal(plan.dropOrder[0].name, "TE bench", "your least valuable player goes first");
+  assert.ok(plan.keep.some((k) => k.name === "Brandon Aubrey"));
+  // No kicker pickup to the bench this week (Aubrey plays), even with an open spot.
+  assert.ok(!r.improve.game.some((g) => g.position === "K"));
+  assert.ok(!r.improve.league.some((x) => x.freeAgents.some((f) => f.position === "K")));
+});
+
+test("per-game value: this season and recent form, not just ESPN's projection", () => {
+  const p = { position: "DST", actualAverage: 7, actualGames: 12, projectedAverage: 1.6, weeklySplits: [9, 10, 11, 12].map((w) => ({ scoringPeriodId: w, isProjection: false, appliedTotal: 8 })) };
+  const { lg } = (() => ({ lg: L.fromPreset() }))();
+  const players = [{ id: 1, name: "D", ...p, team: {} }];
+  const r = L.analyzeMatchup({ league: { ...lg, teams: [{ _id: "a", name: "A", mine: true, players: [{ playerId: 1, position: "DST", slot: "DST" }] }, { _id: "b", name: "B", players: [] }] }, pool: players, week: 13, mineId: "a", oppId: "b" });
+  const v = r.improve.plan.keep[0].perGame;
+  assert.ok(v > 7 && v < 8, `blended about 7.4, not ESPN's 1.6 (got ${v})`);
 });
