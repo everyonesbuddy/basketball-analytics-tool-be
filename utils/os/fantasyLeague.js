@@ -364,19 +364,29 @@ function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance })
 }
 
 /**
- * Your roster for the rest of the season, by per-game value (this season's
- * scoring, recent form, a little of ESPN's projection):
- *  - keep: starters, depth, and players in the IR slot
- *  - chips: bench players two or more other teams would start (before the deadline)
- *  - swaps: clear upgrades on waivers, one free agent for one of your players,
- *    each free agent used once: a bench player for a better one at his
- *    position, or your K or D/ST for a clearly better one
- *  - dropOrder: who goes first when you need a roster spot (a player out for
- *    the season, an extra K or D/ST, then your least valuable depth). An
- *    order, not a list to cut.
+ * Your roster for the rest of the season, in tiers, each player in one:
+ *  - swaps: clear upgrades on waivers, one free agent for one of yours, each
+ *    free agent once, 1.5+ a game better
+ *  - core (don't touch): your starters, and anyone rostered in 90%+ of ESPN
+ *    leagues (a slump isn't a reason to move a Josh Allen). One K and one D/ST.
+ *  - depth: your main backup at each position
+ *  - chips (depth / trade chips): other bench players with real value (other
+ *    teams would start them, or most ESPN leagues roster them)
+ *  - droppable: who goes for a free agent, worst first (out for the season,
+ *    a second K or D/ST, then low-value bench)
+ * dropOrder is droppable then chips, lowest first: what dropFor uses.
+ * Value is per game for the rest of the season (this season's scoring, last
+ * four games, a little of ESPN's projection); being widely rostered counts
+ * as a tiebreak for who starts.
  */
 function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed }) {
-  const starters = new Set(mine.lineup.starters.map((s) => s.player?.playerId).filter(Boolean));
+  const kd = (p) => ["K", "DST"].includes(p.position);
+  const own = (p) => num(p.ownershipPct) ?? 0;
+  const consensus = (p) => own(p) >= 90;
+  // Your season lineup, with a tiebreak for widely rostered players (Allen over Love at 18.1 vs 18.3).
+  const lineupValue = (p) => (p.perGame || 0) + (consensus(p) ? 2 : own(p) >= 70 ? 1 : 0);
+  const mineSeason = bestLineup(mine.players.map((p) => ({ ...p, proj: { ...p.proj, points: lineupValue(p) } })), league.slots);
+  const starters = new Set(mineSeason.starters.map((s) => s.player?.playerId).filter(Boolean));
   const others = season.filter((l) => l.teamId !== mine.teamId);
   const startsFor = (p) =>
     others
@@ -386,47 +396,66 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed })
   const onIr = mine.players.filter((p) => p.slot === "IR").length;
   const activeMax = Object.entries(league.slots || {}).reduce((a, [k, n]) => a + (k === "IR" ? 0 : num(n) || 0), 0);
   const active = mine.players.filter((p) => p.slot !== "IR").length;
-  const keep = [];
-  const chips = [];
-  const dropOrder = [];
-  const kd = (p) => ["K", "DST"].includes(p.position);
-  for (const p of mine.players) {
-    const row = { ...brief(p), perGame: p.perGame ?? 0 };
-    const seasonOut = (p.perGame || 0) === 0 && ["IR", "Suspended"].includes(p.proj?.injuryLabel);
-    if (p.slot === "IR") keep.push({ ...row, why: "In your IR slot: doesn't take a roster spot." });
-    else if (seasonOut) dropOrder.push({ ...row, rank: 0, why: onIr < irSlots ? "On IR: move him to your open IR slot instead of cutting him." : "On IR, and your IR slot is full." });
-    else if (starters.has(p.playerId)) keep.push({ ...row, why: `Starts for you (${p.perGame} a game).` });
-    else if (kd(p)) dropOrder.push({ ...row, rank: 1, why: `A second ${posName(p.position)} only helps on a bye week.` });
-    else {
-      const teams = startsFor(p);
-      if (teams.length >= 2 && phase === "regular" && !deadlinePassed) chips.push({ ...row, teams, why: `Would start for ${teams.length} teams (${teams.slice(0, 3).join(", ")}${teams.length > 3 ? "…" : ""}).` });
-      else {
-        keep.push({ ...row, why: `Depth at ${posName(p.position)} (${p.perGame} a game): covers byes and injuries.`, depth: true });
-        dropOrder.push({ ...row, rank: 2, why: `Bench ${posName(p.position)}, ${p.perGame} a game.` });
-      }
-    }
-  }
-  dropOrder.sort((a, b) => a.rank - b.rank || a.perGame - b.perGame);
-  // Upgrade swaps: worst first, each free agent once, only when clearly better.
+  const row = (p) => ({ ...brief(p), perGame: p.perGame ?? 0, ownershipPct: p.ownershipPct ?? null });
+  const pctText = (p) => (num(p.ownershipPct) !== null ? `${Math.round(p.ownershipPct)}% rostered on ESPN` : "");
+
+  // Upgrade swaps first: worst first, each free agent once.
+  const pool = freeAgents.filter((f) => (f.perGame || 0) > 0).sort((a, b) => (b.perGame || 0) - (a.perGame || 0));
   const used = new Set();
   const swaps = [];
-  const fits = (fa, p) => fa.position === p.position;
-  const margin = () => 1.5; // a point and a half a game: less is noise, not worth a roster move
-  const pool = freeAgents.filter((f) => (f.perGame || 0) > 0).sort((a, b) => (b.perGame || 0) - (a.perGame || 0));
-  const candidates = [
-    ...dropOrder.filter((d) => d.rank === 2),
-    // Your K and D/ST starters, against clearly better ones on waivers.
-    ...mine.players.filter((p) => kd(p) && starters.has(p.playerId)).map((p) => ({ ...brief(p), perGame: p.perGame ?? 0, starter: true })),
-  ];
-  for (const c of candidates) {
-    const fa = pool.find((f) => !used.has(f.playerId) && fits(f, c) && (f.perGame || 0) >= (c.perGame || 0) + margin(c));
+  const swapOut = new Set();
+  const benchish = mine.players.filter((p) => p.slot !== "IR" && !starters.has(p.playerId) && !kd(p) && !consensus(p)).sort((a, b) => (a.perGame || 0) - (b.perGame || 0));
+  const kdStarters = mine.players.filter((p) => kd(p) && starters.has(p.playerId) && !consensus(p));
+  for (const c of [...benchish, ...kdStarters]) {
+    const fa = pool.find((f) => !used.has(f.playerId) && f.position === c.position && (f.perGame || 0) >= (c.perGame || 0) + 1.5);
     if (!fa) continue;
     used.add(fa.playerId);
-    swaps.push({ drop: c, add: { ...brief(fa), perGame: fa.perGame }, gain: round((fa.perGame || 0) - (c.perGame || 0)), text: `Drop ${c.name} (${c.perGame} a game), add ${fa.name} (${fa.perGame} a game): +${round((fa.perGame || 0) - (c.perGame || 0))} a game${c.starter ? `, and he starts at ${posName(c.position)}` : ""}.` });
+    swapOut.add(c.playerId);
+    const gain = round((fa.perGame || 0) - (c.perGame || 0));
+    swaps.push({ drop: row(c), add: { ...brief(fa), perGame: fa.perGame }, gain, text: `Drop ${c.name} (${c.perGame} a game), add ${fa.name} (${fa.perGame} a game): +${gain} a game${starters.has(c.playerId) ? `, and he starts at ${posName(c.position)}` : ""}.` });
   }
-  keep.sort((a, b) => b.perGame - a.perGame);
-  chips.sort((a, b) => b.perGame - a.perGame);
-  return { keep, chips, swaps, dropOrder, openSpots: Math.max(0, activeMax - active) };
+
+  const core = [];
+  const depth = [];
+  const chips = [];
+  const droppable = [];
+  const backupTaken = new Set();
+  // Bench players, best first, so the best backup at each position is the depth piece.
+  const order = [...mine.players].sort((a, b) => lineupValue(b) - lineupValue(a));
+  for (const p of order) {
+    const r = row(p);
+    const seasonOut = (p.perGame || 0) === 0 && ["IR", "Suspended"].includes(p.proj?.injuryLabel);
+    if (p.slot === "IR") core.push({ ...r, why: "In your IR slot: holds no roster spot. Keep him until he's back." });
+    else if (seasonOut) droppable.push({ ...r, rank: 0, why: onIr < irSlots ? "On IR: move him to your open IR slot instead of dropping him." : "On IR, and your IR slot is full." });
+    else if (swapOut.has(p.playerId)) droppable.push({ ...r, rank: 1, why: "A clearly better one is on waivers (see Upgrades)." });
+    else if (starters.has(p.playerId)) core.push({ ...r, why: consensus(p) ? `Starts for you, and ${pctText(p)}.` : `Starts for you (${p.perGame} a game).` });
+    else if (kd(p)) {
+      const starter = mineSeason.starters.find((s) => s.slot === p.position)?.player;
+      droppable.push({ ...r, rank: 1, why: `A second ${posName(p.position)}${starter ? `: ${starter.name} is your long-term one` : ""}. If you picked him up for one week, drop him after it.` });
+    } else if (consensus(p)) core.push({ ...r, why: `${pctText(p)}: a slump isn't a reason to move him.` });
+    else if (!backupTaken.has(p.position) && (p.perGame || 0) > 0) {
+      backupTaken.add(p.position);
+      depth.push({ ...r, why: `Your top backup at ${posName(p.position)} (${p.perGame} a game): covers byes and injuries.` });
+    } else {
+      const teams = startsFor(p);
+      const valued = teams.length >= 1 || own(p) >= 50;
+      if (valued)
+        chips.push({
+          ...r,
+          teams,
+          why: `${teams.length ? `Would start for ${teams.length} team${teams.length === 1 ? "" : "s"}` : pctText(p)}${deadlinePassed || phase !== "regular" ? ". Trades are closed: he's your next layer of depth." : ". Trade him to improve a weak spot, or keep him as depth."}`,
+        });
+      else droppable.push({ ...r, rank: 2, why: `Bench ${posName(p.position)}, ${p.perGame} a game${own(p) ? `, ${pctText(p)}` : ""}.` });
+    }
+  }
+  droppable.sort((a, b) => a.rank - b.rank || a.perGame - b.perGame);
+  const tier = (rank) => (a, b) => b.perGame - a.perGame;
+  core.sort(tier());
+  depth.sort(tier());
+  chips.sort(tier());
+  // When a pickup needs a spot: the droppable first, then the least valuable trade chip.
+  const dropOrder = [...droppable, ...[...chips].sort((a, b) => a.perGame - b.perGame).map((c) => ({ ...c, rank: 3 }))];
+  return { swaps, core, depth, chips, droppable, dropOrder, openSpots: Math.max(0, activeMax - active), keep: [...core, ...depth] };
 }
 
 /**

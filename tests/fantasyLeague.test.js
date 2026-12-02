@@ -208,7 +208,8 @@ test("roster plan: swaps use each free agent once, a drop order not a cut list, 
   assert.ok(!plan.swaps.some((x) => x.add.position === "K"), "10.8 vs Aubrey's 10.3: keep Aubrey");
   assert.ok(plan.swaps.some((x) => x.add.name === "Bucs DST" && x.drop.name === "Eagles DST"), "D/ST +2 a game: swap them");
   // The drop order is an order: worst depth first.
-  assert.equal(plan.dropOrder[0].name, "TE bench", "your least valuable player goes first");
+  assert.equal(plan.dropOrder[0].name, "Eagles DST", "the one with a clear upgrade waiting goes first");
+  assert.ok(plan.swaps.some((x) => x.drop.name === "TE bench" && x.add.name === "Strange TE"), "a better backup TE is on waivers: swap");
   assert.ok(plan.keep.some((k) => k.name === "Brandon Aubrey"));
   // No kicker pickup to the bench this week (Aubrey plays), even with an open spot.
   assert.ok(!r.improve.game.some((g) => g.position === "K"));
@@ -245,4 +246,43 @@ test("lineup fixes pair players by slot: a kicker only for a kicker", () => {
   assert.deepEqual(pairs, ["Charbonnet>Jeanty", "Higgins>McMillan", "Stevens>Aubrey"]);
   assert.ok(m.moves.every((x) => x.gain > 0), "every swap gains");
   assert.equal(m.moves[0].start.name, "Charbonnet", "biggest first");
+});
+
+test("roster tiers: Allen and Aubrey are core, one top backup per position, the rest chips or droppable", () => {
+  const pl = (playerId, name, position, slot, perGame, ownershipPct, extra = {}) => ({ playerId, name, position, slot, perGame, ownershipPct, proj: { points: perGame, ...extra } });
+  const players = [
+    pl(1, "Josh Allen", "QB", "BE", 18.1, 99.8),
+    pl(2, "Jordan Love", "QB", "QB", 18.3, 70),
+    pl(3, "Hubbard", "RB", "RB", 24.6, 98),
+    pl(4, "Jeanty", "RB", "RB", 15.6, 99),
+    pl(5, "Henry", "RB", "FLEX", 14.7, 97),
+    pl(6, "Warren", "RB", "BE", 13.1, 80),
+    pl(7, "Charbonnet", "RB", "BE", 9.5, 45),
+    pl(8, "Golden", "WR", "WR", 16.9, 85),
+    pl(9, "Higgins", "WR", "WR", 15.6, 96),
+    pl(10, "McMillan", "WR", "BE", 14.3, 88),
+    pl(11, "Williams", "WR", "BE", 12.7, 60),
+    pl(12, "Moore", "WR", "BE", 12.5, 75),
+    pl(13, "McBride", "TE", "TE", 15.5, 99),
+    pl(14, "Aubrey", "K", "BE", 9.6, 95),
+    pl(15, "Stevens", "K", "K", 10.3, 8),
+    pl(16, "Eagles DST", "DST", "DST", 4.8, 60),
+  ];
+  const mine = { teamId: "a", players, lineup: L.bestLineup(players, L.fromPreset().slots) };
+  const other = { teamId: "b", name: "B", players: [], lineup: { starters: [{ slot: "WR", player: { perGame: 12.6 } }, { slot: "FLEX", player: { perGame: 11 } }], bench: [] } };
+  const plan = L.rosterPlan({ mine, season: [mine, other], freeAgents: [{ playerId: 99, name: "49ers DST", position: "DST", perGame: 9.8 }], league: L.fromPreset(), phase: "regular", deadlinePassed: true });
+  const names = (xs) => xs.map((x) => x.name);
+  assert.ok(names(plan.core).includes("Josh Allen"), "a slump doesn't move Josh Allen");
+  assert.ok(names(plan.core).includes("Aubrey"), "the widely rostered kicker is the long-term one");
+  assert.ok(names(plan.droppable).includes("Stevens"), "the second kicker goes");
+  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Aubrey is your long-term one/);
+  assert.deepEqual(names(plan.swaps.map((x) => x.drop)), ["Eagles DST"]);
+  // One top backup per position as depth, the rest are chips (other teams would start them) or droppable.
+  assert.ok(names(plan.depth).includes("Warren"));
+  assert.ok(names(plan.depth).includes("McMillan"));
+  assert.ok(names(plan.depth).includes("Jordan Love"));
+  assert.ok(names(plan.chips).includes("Williams") && names(plan.chips).includes("Moore"));
+  assert.ok(names(plan.droppable).includes("Charbonnet"));
+  const all = [...plan.core, ...plan.depth, ...plan.chips, ...plan.droppable].map((x) => x.name).sort();
+  assert.deepEqual(all, players.map((p) => p.name).sort(), "every player in exactly one tier");
 });
