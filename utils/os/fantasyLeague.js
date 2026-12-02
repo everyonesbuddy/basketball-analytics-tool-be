@@ -160,13 +160,43 @@ function lineupMoves(players, slots) {
   if (!set.starters.length) return { moves: [], gain: 0, note: "Put players in starting slots on your roster to check your lineup." };
   const bestIds = new Set(best.starters.map((s) => s.player?.playerId).filter(Boolean));
   const setIds = new Set(set.starters.map((p) => p.playerId));
-  const sit = set.starters.filter((p) => !bestIds.has(p.playerId)).sort((a, b) => (a.proj?.points || 0) - (b.proj?.points || 0));
-  const start = best.starters.map((s) => s.player).filter((p) => p && !setIds.has(p.playerId)).sort((a, b) => (b.proj?.points || 0) - (a.proj?.points || 0));
-  const moves = start.map((p, i) => {
-    const out = sit[i] || null;
-    const why = out?.proj?.out ? `${out.name} is ${out.proj.injuryLabel || "out"}` : out?.proj?.noGame ? `${out.name} is on bye` : null;
-    return { start: brief(p), sit: out ? brief(out) : null, gain: round((p.proj?.points || 0) - (out?.proj?.points || 0)), why };
-  });
+  const sit = set.starters.filter((p) => !bestIds.has(p.playerId));
+  const start = best.starters.map((s) => s.player).filter((p) => p && !setIds.has(p.playerId));
+  // Pair each player coming in with one going out of a slot he can play (a K only for a K; a RB, WR or
+  // TE for his own position or the FLEX), same position first, biggest gain first.
+  const pairs = [];
+  for (const st of start)
+    for (const si of sit)
+      if (eligible(si.slot).includes(st.position) || st.position === si.position)
+        pairs.push({ st, si, same: st.position === si.position, gain: (st.proj?.points || 0) - (si.proj?.points || 0) });
+  pairs.sort((a, b) => Number(b.same) - Number(a.same) || b.gain - a.gain);
+  const inUsed = new Set();
+  const outUsed = new Set();
+  const matched = [];
+  for (const x of pairs) {
+    if (inUsed.has(x.st.playerId) || outUsed.has(x.si.playerId)) continue;
+    inUsed.add(x.st.playerId);
+    outUsed.add(x.si.playerId);
+    matched.push([x.st, x.si]);
+  }
+  // Left over on both sides: a two-step move through the FLEX (your FLEX RB moves to RB, the WR coming in
+  // takes the FLEX). Name the player who shifts. Anyone else left coming in fills an empty slot.
+  const bestSlot = new Map(best.starters.filter((s) => s.player).map((s) => [s.player.playerId, s.slot]));
+  const shifted = set.starters.filter((p) => bestSlot.has(p.playerId) && bestSlot.get(p.playerId) !== p.slot);
+  const leftOut = sit.filter((si) => !outUsed.has(si.playerId));
+  for (const st of start) {
+    if (inUsed.has(st.playerId)) continue;
+    const si = leftOut.shift() || null;
+    // Everyone who changes slots to make room (a FLEX shuffle can move two).
+    const via = si && shifted.length ? shifted.map((x) => ({ name: x.name, from: x.slot, to: bestSlot.get(x.playerId) })) : null;
+    matched.push([st, si, via, bestSlot.get(st.playerId)]);
+  }
+  const moves = matched
+    .map(([p, out, via, at]) => {
+      const why = out?.proj?.out ? `${out.name} is ${out.proj.injuryLabel || "out"}` : out?.proj?.noGame ? `${out.name} is on bye` : null;
+      return { start: brief(p), sit: out ? brief(out) : null, gain: round((p.proj?.points || 0) - (out?.proj?.points || 0)), why, ...(via ? { via, at } : {}) };
+    })
+    .sort((a, b) => b.gain - a.gain);
   return { moves, gain: round(best.total - set.total), best: best.total, current: set.total };
 }
 
@@ -301,6 +331,10 @@ function flags(lineup) {
 function swapText(m) {
   const start = `${m.start.name} (${m.start.points ?? 0})`;
   if (!m.sit) return `Start ${start} in your open slot.`;
+  if (m.via) {
+    const reason = m.sit.noGame ? "is on bye (0)" : m.sit.injury && (m.sit.points || 0) === 0 ? `is ${m.sit.injury} (0)` : `(${m.sit.points ?? 0}) sits`;
+    return `${m.sit.name} ${reason}: move ${m.via.map((v) => `${v.name} from ${posName(v.from)} to ${posName(v.to)}`).join(" and ")}, and start ${start} at ${posName(m.at)}.`;
+  }
   if (m.sit.noGame) return `${m.sit.name} is on bye (0): start ${start} in his place.`;
   if (m.sit.injury && (m.sit.points || 0) === 0) return `${m.sit.name} is ${m.sit.injury} (0): start ${start} in his place.`;
   return `Start ${start} instead of ${m.sit.name} (${m.sit.points ?? 0}).`;

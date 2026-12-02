@@ -144,7 +144,7 @@ test("byes come from the NFL schedule, even when ESPN projects 0 for the week", 
 test("the lineup fix says why, and where to improve covers this game and the season", () => {
   const { lg, pool } = league();
   const r = L.analyzeMatchup({ league: lg, pool, week: 13, mineId: "a", oppId: "b", now: new Date("2026-12-01T12:00:00Z") });
-  assert.match(r.ideas[0], /Hurt RB is Out \(0\): start Bench WR \(13\) in his place\. That's \+[\d.]+ to your projected score\./);
+  assert.match(r.ideas[0], /Hurt RB is Out \(0\): move My WR2 from WR to FLEX and My RB2 from FLEX to RB, and start Bench WR \(13\) at WR\. That's \+[\d.]+ to your projected score\./);
   const game = r.improve.game;
   assert.equal(game[0].kind, "lineup");
   const te = game.find((g) => g.kind === "add" && g.position === "TE");
@@ -222,4 +222,27 @@ test("per-game value: this season and recent form, not just ESPN's projection", 
   const r = L.analyzeMatchup({ league: { ...lg, teams: [{ _id: "a", name: "A", mine: true, players: [{ playerId: 1, position: "DST", slot: "DST" }] }, { _id: "b", name: "B", players: [] }] }, pool: players, week: 13, mineId: "a", oppId: "b" });
   const v = r.improve.plan.keep[0].perGame;
   assert.ok(v > 7 && v < 8, `blended about 7.4, not ESPN's 1.6 (got ${v})`);
+});
+
+test("lineup fixes pair players by slot: a kicker only for a kicker", () => {
+  const pl = (playerId, name, position, slot, points, extra = {}) => ({ playerId, name, position, slot, proj: { points, ...extra } });
+  const players = [
+    pl(1, "Allen", "QB", "QB", 20.4),
+    pl(2, "Hubbard", "RB", "RB", 19.2),
+    pl(3, "Jeanty", "RB", "RB", 0, { noGame: true }),
+    pl(4, "Golden", "WR", "WR", 16.7),
+    pl(5, "McMillan", "WR", "WR", 13.7),
+    pl(6, "McBride", "TE", "TE", 15),
+    pl(7, "Warren", "RB", "FLEX", 13.9),
+    pl(8, "Eagles", "DST", "DST", 7.5),
+    pl(9, "Aubrey", "K", "K", 10),
+    pl(10, "Charbonnet", "RB", "BE", 15.8),
+    pl(11, "Higgins", "WR", "BE", 13.8),
+    pl(12, "Stevens", "K", "BE", 10.6),
+  ];
+  const m = L.lineupMoves(players, L.fromPreset().slots);
+  const pairs = m.moves.map((x) => `${x.start.name}>${x.sit?.name}`).sort();
+  assert.deepEqual(pairs, ["Charbonnet>Jeanty", "Higgins>McMillan", "Stevens>Aubrey"]);
+  assert.ok(m.moves.every((x) => x.gain > 0), "every swap gains");
+  assert.equal(m.moves[0].start.name, "Charbonnet", "biggest first");
 });
