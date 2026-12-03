@@ -283,12 +283,12 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   assert.deepEqual(names(plan.depth).sort(), ["Jordan Love", "McMillan", "Warren"], "top backup at QB, WR and RB");
   assert.deepEqual(names(plan.chips), ["Williams"], "bench value beyond your cover: tradeable depth");
   // Every player carries a trade stance; with trades closed they say so.
-  assert.equal(plan.untouchable[0].trade, "Not available");
-  assert.equal(plan.droppable[0].trade, "Closed · first to go when you need a spot");
+  assert.equal(plan.untouchable[0].trade, "Not a trade asset");
+  assert.equal(plan.droppable[0].trade, "Trade asset: drop him if no deal", "the advice stays the same while trades are closed");
   assert.deepEqual(names(plan.droppable), ["Eagles DST", "Charbonnet", "Stevens", "Moore"], "the cut line: upgrades waiting, then the second K");
   // Deebo is spoken for (he's the swap for Moore), so Williams isn't "replaceable by Deebo": with no other WR free, he's cover.
   assert.ok(plan.swaps.some((x) => x.drop.name === "Moore" && x.add.name === "Deebo"));
-  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /Looks like a streamer: a second K, and Aubrey looks like your long-term one/);
+  assert.match(plan.droppable.find((d) => d.name === "Stevens").why, /A second K: Aubrey looks like your long-term one/);
   const all = [plan.untouchable, plan.core, plan.depth, plan.chips, plan.droppable].flat().map((x) => x.name).sort();
   assert.deepEqual(all, players.map((p) => p.name).sort(), "every player in exactly one tier");
 
@@ -297,22 +297,27 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   const open = L.rosterPlan({ mine, season: [mine, other], freeAgents: fas.filter((f) => f.position !== "WR"), league: lg, phase: "regular", deadlinePassed: false, ranks: strongWr });
   assert.deepEqual(names(open.chips).sort(), ["Moore", "Williams"]);
   assert.match(open.chips[0].why, /surplus at WR, where you're 2nd of 8/);
-  assert.equal(open.chips[0].trade, "Open to offers");
-  assert.equal(open.droppable.find((d) => d.name === "Stevens").trade, "Package him in a trade first; cut him if nothing comes");
-  assert.equal(open.core[0].trade, "Only for a clear upgrade");
+  assert.equal(open.chips[0].trade, "Trade asset");
+  assert.equal(open.droppable.find((d) => d.name === "Stevens").trade, "Trade asset: drop him if no deal");
+  assert.equal(open.core[0].trade, "Trade only for a clear upgrade");
 
   // The roster as it lines up: starters in lineup order, the bench most protected first, each with one stance.
   const g = plan.groups;
   assert.deepEqual(g.starters.map((x) => x.lineupSlot), ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "DST", "K"]);
-  assert.equal(g.starters.find((x) => x.name === "Josh Allen").stanceLabel, "Untouchable");
+  assert.equal(g.starters.find((x) => x.name === "Josh Allen").stanceLabel, "Keep · not a trade asset");
   assert.equal(g.starters.find((x) => x.name === "Eagles DST").stance, "swap");
-  assert.equal(g.starters.find((x) => x.name === "Jeanty").stanceLabel, "Never cut");
+  assert.equal(g.starters.find((x) => x.name === "Jeanty").stanceLabel, "Keep starting · trade only for a clear upgrade");
   assert.deepEqual(g.bench.map((x) => x.name), ["Jordan Love", "McMillan", "Warren", "Williams", "Moore", "Charbonnet", "Stevens"], "most protected first: cover, open to offers, swaps, streamers");
-  assert.equal(g.bench.find((x) => x.name === "Stevens").stanceLabel, "Streamer · drop after this week");
+  // Trades are closed here: same labels, plus a note on the players with trade advice.
+  assert.equal(g.bench.find((x) => x.name === "Williams").stanceLabel, "Trade asset · keep as backup if no deal");
+  assert.equal(g.bench.find((x) => x.name === "Williams").tradeNote, "Trades are currently closed, so keep him as a backup for now. When they open, use him as a trade asset.");
+  assert.equal(g.starters.find((x) => x.name === "Josh Allen").tradeNote, null, "nothing to say about trades for an untouchable");
+  assert.equal(open.groups.bench.find((x) => x.name === "Williams").tradeNote, null, "no note while trades are open");
+  assert.equal(g.bench.find((x) => x.name === "Stevens").stanceLabel, "One-week pickup · drop after this week");
   assert.match(g.bench.find((x) => x.name === "McMillan").context, /^WR: you're 6th of 8 in the league$/);
   assert.equal(g.starters.length + g.bench.length + g.ir.length, players.length);
-  assert.equal(open.groups.bench.find((x) => x.name === "Williams").stanceLabel, "Open to offers · keep if nothing good comes");
-  assert.equal(open.groups.starters.find((x) => x.name === "Jeanty").stanceLabel, "Never cut · trade only for a clear upgrade");
+  assert.equal(open.groups.bench.find((x) => x.name === "Williams").stanceLabel, "Trade asset · keep as backup if no deal");
+  assert.equal(open.groups.starters.find((x) => x.name === "Jeanty").stanceLabel, "Keep starting · trade only for a clear upgrade");
 
   // Widely rostered bench players aren't "starters": they're cover or tradeable depth, never the cut line.
   const famous = players.map((p) => (["Williams", "Moore"].includes(p.name) ? { ...p, ownershipPct: 94 } : p));
