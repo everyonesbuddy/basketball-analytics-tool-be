@@ -284,7 +284,7 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   assert.deepEqual(names(plan.chips), ["Williams"], "bench value beyond your cover: tradeable depth");
   // Every player carries a trade stance; with trades closed they say so.
   assert.equal(plan.untouchable[0].trade, "Not a trade asset");
-  assert.equal(plan.droppable[0].trade, "No trades after the deadline");
+  assert.equal(plan.droppable[0].trade, "Trade asset: drop him if no deal", "the advice stays the same while trades are closed");
   assert.deepEqual(names(plan.droppable), ["Eagles DST", "Charbonnet", "Stevens", "Moore"], "the cut line: upgrades waiting, then the second K");
   // Deebo is spoken for (he's the swap for Moore), so Williams isn't "replaceable by Deebo": with no other WR free, he's cover.
   assert.ok(plan.swaps.some((x) => x.drop.name === "Moore" && x.add.name === "Deebo"));
@@ -306,8 +306,13 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   assert.deepEqual(g.starters.map((x) => x.lineupSlot), ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "DST", "K"]);
   assert.equal(g.starters.find((x) => x.name === "Josh Allen").stanceLabel, "Keep · not a trade asset");
   assert.equal(g.starters.find((x) => x.name === "Eagles DST").stance, "swap");
-  assert.equal(g.starters.find((x) => x.name === "Jeanty").stanceLabel, "Keep starting");
+  assert.equal(g.starters.find((x) => x.name === "Jeanty").stanceLabel, "Keep starting · trade only for a clear upgrade");
   assert.deepEqual(g.bench.map((x) => x.name), ["Jordan Love", "McMillan", "Warren", "Williams", "Moore", "Charbonnet", "Stevens"], "most protected first: cover, open to offers, swaps, streamers");
+  // Trades are closed here: same labels, plus a note on the players with trade advice.
+  assert.equal(g.bench.find((x) => x.name === "Williams").stanceLabel, "Trade asset · keep as backup if no deal");
+  assert.equal(g.bench.find((x) => x.name === "Williams").tradeNote, "Trades are currently closed, so keep him as a backup for now. When they open, use him as a trade asset.");
+  assert.equal(g.starters.find((x) => x.name === "Josh Allen").tradeNote, null, "nothing to say about trades for an untouchable");
+  assert.equal(open.groups.bench.find((x) => x.name === "Williams").tradeNote, null, "no note while trades are open");
   assert.equal(g.bench.find((x) => x.name === "Stevens").stanceLabel, "One-week pickup · drop after this week");
   assert.match(g.bench.find((x) => x.name === "McMillan").context, /^WR: you're 6th of 8 in the league$/);
   assert.equal(g.starters.length + g.bench.length + g.ir.length, players.length);

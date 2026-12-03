@@ -424,9 +424,8 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed, r
   // tiers work together: the cut line is offered in trades first, tradeable depth if something
   // good comes up, protected depth only if its cover comes back, starters only for a clear upgrade.
   const tradesOpen = phase === "regular" && !deadlinePassed;
-  const STANCE = tradesOpen
-    ? { untouchable: "Not a trade asset", core: "Trade only for a clear upgrade", depth: "Not a trade asset: covers a starter", chips: "Trade asset", droppable: "Trade asset: drop him if no deal" }
-    : { untouchable: "Not a trade asset", core: "No trades after the deadline", depth: "No trades after the deadline", chips: "No trades after the deadline", droppable: "No trades after the deadline" };
+  // The trade advice is the same whether or not trades are open right now; when they're closed, a note says so.
+  const STANCE = { untouchable: "Not a trade asset", core: "Trade only for a clear upgrade", depth: "Not a trade asset: covers a starter", chips: "Trade asset", droppable: "Trade asset: drop him if no deal" };
   const untouchable = [];
   const core = [];
   const depth = []; // protected depth: handcuffs and the top backup at each position
@@ -489,13 +488,13 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed, r
   // The roster as it lines up (starters, bench, IR), each player with one trade stance and his
   // position's standing in the league. Starters come in lineup order; the bench most protected first.
   // Each label answers two things in plain words: is he a trade asset, and what do you do with him.
-  // After your league's trade deadline nobody can be traded, so the labels drop the trade part.
+  // The labels don't change when trades are closed; players with trade advice get a note instead.
   const STANCES = {
     untouchable: { label: "Keep · not a trade asset", order: 0 },
-    upgrade: { label: tradesOpen ? "Keep starting · trade only for a clear upgrade" : "Keep starting", order: 1 },
+    upgrade: { label: "Keep starting · trade only for a clear upgrade", order: 1, closed: "Trades are currently closed. When they open, trade him only for a clear upgrade." },
     cover: { label: "Keep as backup · covers a starter", order: 2 },
-    offers: { label: tradesOpen ? "Trade asset · keep as backup if no deal" : "Keep as backup", order: 3 },
-    package: { label: tradesOpen ? "Trade asset · drop him if no deal" : "First to drop if you need room", order: 4 },
+    offers: { label: "Trade asset · keep as backup if no deal", order: 3, closed: "Trades are currently closed, so keep him as a backup for now. When they open, use him as a trade asset." },
+    package: { label: "Trade asset · drop him if no deal", order: 4, closed: "Trades are currently closed, so for now he's the first to drop if you need room. When they open, use him as a trade asset." },
     swap: { label: "Drop for the better free agent", order: 5 },
     stream: { label: "One-week pickup · drop after this week", order: 6 },
     ir: { label: "On IR · keep until he's back", order: 7 },
@@ -518,7 +517,7 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed, r
   const slotOf = new Map(mineSeason.starters.filter((x) => x.player).map((x) => [x.player.playerId, x.slot]));
   const all = [...untouchable, ...core, ...depth, ...chips, ...droppable].map((x) => {
     const key = stanceOf(x);
-    return { ...x, stance: key, stanceLabel: STANCES[key].label, context: context(x.position), lineupSlot: slotOf.get(x.playerId) || null };
+    return { ...x, stance: key, stanceLabel: STANCES[key].label, tradeNote: !tradesOpen && STANCES[key].closed ? STANCES[key].closed : null, context: context(x.position), lineupSlot: slotOf.get(x.playerId) || null };
   });
   const groups = {
     starters: all.filter((x) => x.lineupSlot && x.slot !== "IR").sort((a, b) => STARTING.indexOf(a.lineupSlot) - STARTING.indexOf(b.lineupSlot) || b.perGame - a.perGame),
@@ -627,7 +626,8 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
         .sort((a, b) => (b.perGame || 0) - (a.perGame || 0))
         .slice(0, 3)
         .map((p) => ({ ...brief(p), perGame: p.perGame, gain: round((p.perGame || 0) - floor) }));
-      const trades = deadlinePassed || phase !== "regular"
+      // Trade options show even while trades are closed (marked as for when they open), but not in the playoffs.
+      const trades = phase !== "regular"
         ? []
         : season
             .filter((l) => l.teamId !== me.teamId)
@@ -638,7 +638,7 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
       const how = [];
       const drop = fa.length ? dropFor(plan, fa[0], worst) : null;
       if (fa.length) how.push(`add ${fa.map((p) => `${p.name} (${p.perGame} a game)`).join(" or ")}${drop ? (drop.none ? " (you have an open roster spot)" : `, dropping ${drop.name}`) : ""}`);
-      if (trades.length) how.push(`trade for ${trades.map((t) => `${t.player.name} (${t.player.perGame} a game, on ${t.team}'s bench)`).join(" or ")}`);
+      if (trades.length) how.push(`${deadlinePassed ? "when trades open, " : ""}trade for ${trades.map((t) => `${t.player.name} (${t.player.perGame} a game, on ${t.team}'s bench)`).join(" or ")}`);
       league.push({
         position: r.pos,
         rank: r.rank,
@@ -654,7 +654,7 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
       });
     }
   }
-  const tradeNote = phase !== "regular" ? "No trades during the playoffs, so the fixes are free agents." : deadlinePassed ? "Your league's trade deadline has passed, so no more trades this season: the fixes are free agents." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
+  const tradeNote = phase !== "regular" ? "Trades are currently closed for the playoffs, so for now the fixes are free agents." : deadlinePassed ? "Trades are currently closed, so for now the fixes are free agents. When trades open, the trade options above are worth a look." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
   return { gameStrong, game, strong, league, tradeNote, opponent: oppName, plan, adds: worth };
 }
 const posName = (p) => (p === "DST" ? "D/ST" : p);
