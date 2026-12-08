@@ -145,6 +145,7 @@ exports.updateTeam = async (req, res) => {
   if (b.name !== undefined) team.name = str(b.name, 80) || team.name;
   if (b.mine === true) for (const t of league.teams) t.mine = String(t._id) === String(team._id);
   if (b.mine === false) team.mine = false;
+  if (typeof b.eliminated === "boolean") team.eliminated = b.eliminated;
   const players = cleanPlayers(b.players);
   if (players) {
     // A player is on one team: adding him here takes him off any other.

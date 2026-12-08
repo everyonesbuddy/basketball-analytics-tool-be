@@ -16,6 +16,8 @@ const playerSchema = new mongoose.Schema(
 const teamSchema = new mongoose.Schema({
   name: { type: String, trim: true, maxlength: 80, required: true },
   mine: { type: Boolean, default: false },
+  // Out of the playoff race (you mark it): more likely to trade away players they don't need.
+  eliminated: { type: Boolean, default: false },
   players: { type: [playerSchema], default: [] },
 });
 

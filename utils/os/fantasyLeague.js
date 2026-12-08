@@ -272,10 +272,11 @@ function tradeIdeas(myId, lineups, ranks) {
       // What they're thin at, that you have on your bench.
       const theirWeak = strengths(ranks.get(other.teamId) || {}).weak.map((w) => w.position);
       const offer = mine.lineup.bench.filter((p) => theirWeak.includes(p.position) && !p.proj?.out).sort((a, b) => (b.proj?.points || 0) - (a.proj?.points || 0))[0] || null;
-      ideas.push({ position: pos, team: other.name, teamId: other.teamId, get: brief(target), give: offer ? brief(offer) : null, replaces: myWorst ? brief(myWorst) : null, gain: round((target.proj?.points || 0) - (myWorst?.proj?.points || 0)) });
+      ideas.push({ position: pos, team: other.name, teamId: other.teamId, eliminated: Boolean(other.eliminated), get: brief(target), give: offer ? brief(offer) : null, replaces: myWorst ? brief(myWorst) : null, gain: round((target.proj?.points || 0) - (myWorst?.proj?.points || 0)) });
     }
   }
-  return ideas.sort((a, b) => b.gain - a.gain).slice(0, 6);
+  // Teams out of the playoff race first: they're the likeliest to deal.
+  return ideas.sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || b.gain - a.gain).slice(0, 6);
 }
 
 /** A rough chance to win from the two projections (each starter's score swings about 40% either way). */
@@ -533,13 +534,42 @@ function rosterPlan({ mine, season, freeAgents, league, phase, deadlinePassed, r
  * worth less than the player coming in. Never a starter or a trade chip.
  * null when no one fits (the pickup isn't worth a roster move).
  */
-function dropFor(plan, add, replace) {
+function dropFor(plan, add, replace, { need = false, bench = [] } = {}) {
   // A K or D/ST replacing yours: drop the one he replaces (nobody keeps two).
   if (replace && ["K", "DST"].includes(add.position) && replace.position === add.position && !replace.noGame && !replace.injury)
     return { ...replace, text: `You could drop ${replace.name}: you likely only need one ${posName(add.position)}.` };
   if (plan.openSpots > 0) return { none: true, text: "You have an open roster spot, so no drop needed." };
   const d = plan.dropOrder.find((c) => c.playerId !== replace?.playerId && (c.perGame || 0) <= (add.perGame || 0));
-  return d ? { ...d, text: `A likely drop: ${d.name} (${posName(d.position)}, ${d.perGame} a game). ${d.why}` } : null;
+  if (d) return { ...d, text: `A likely drop: ${d.name} (${posName(d.position)}, ${d.perGame} a game). ${d.why}` };
+  // Filling a hole (a starter on bye or out, or an empty slot): you need the spot this week, so the
+  // least valuable player you can spare goes, even if he's worth more over a season.
+  if (!need) return null;
+  const spare = plan.dropOrder.find((c) => c.playerId !== replace?.playerId);
+  if (spare) return { ...spare, text: `To make room: drop ${spare.name} (${posName(spare.position)}, ${spare.perGame} a game), the least valuable player you can spare.` };
+  const b = bench
+    .filter((p) => p.playerId !== replace?.playerId)
+    .sort((x, y) => (x.perGame || 0) - (y.perGame || 0))[0];
+  return b
+    ? { ...brief(b), perGame: b.perGame ?? 0, text: `To make room: drop ${b.name} (${posName(b.position)}, ${b.perGame ?? 0} a game), your least valuable bench player.` }
+    : null;
+}
+
+/**
+ * Trades for a hole in this week's lineup: other teams' bench players at
+ * that position who play that week and would start for you. Teams out of
+ * the playoff race first (more likely to deal), then by points.
+ */
+function holeTrades({ myId, lineups, position, floor, week, weekPoints }) {
+  return lineups
+    .filter((l) => l.teamId !== myId)
+    .flatMap((l) =>
+      l.lineup.bench
+        .filter((p) => p.position === position && !p.proj?.out)
+        .map((p) => ({ team: l.name, teamId: l.teamId, eliminated: Boolean(l.eliminated), player: { ...brief(p), perGame: p.perGame ?? null, points: weekPoints(p, week) } })),
+    )
+    .filter((t) => (t.player.points || 0) > floor + 0.5)
+    .sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || (b.player.points || 0) - (a.player.points || 0))
+    .slice(0, 3);
 }
 
 /**
@@ -549,7 +579,7 @@ function dropFor(plan, add, replace) {
  * count against you here), each with free agents and trade targets who'd
  * start for you.
  */
-function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges = [], oppName = "them", leagueSettings = {} }) {
+function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges = [], oppName = "them", leagueSettings = {}, benchNow = [], multi = false, weekPoints = null }) {
   // This game: where you're ahead of them slot by slot. Leave these alone.
   const gameStrong = edges
     .filter((e) => e.edge === "mine" && e.mine)
@@ -577,16 +607,31 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
     const options = a.options.filter((o) => missing || o.gain >= 2 || (o.gain >= 1 && (o.perGame || 0) >= (a.replace?.perGame || 0)));
     const best = options[0];
     if (!best) continue;
-    const drop = dropFor(plan, best, a.replace);
+    const drop = dropFor(plan, best, a.replace, { need: missing, bench: benchNow });
     if (!drop) continue;
     const keepNote = a.replace && !missing && (a.replace.perGame || 0) > (best.perGame || 0) ? ` Keep ${a.replace.name} on your bench: he's worth more over the season.` : "";
-    worth.push({ ...a, options, drop });
+    // Covering a bye or a short absence: a one-week pickup; your starter comes back.
+    const backNote = a.replace && missing && a.replace.noGame && !["Out", "IR"].includes(a.replace.injury) ? ` ${a.replace.name} is back after his bye, so ${best.name} can go then.` : "";
+    // Or trade for one: another team's bench player at that position (when trades are open).
+    const trades = missing && weekPoints && !deadlinePassed ? holeTrades({ myId: me.teamId, lineups, position: a.position, floor: a.replace?.points || 0, week: a.week, weekPoints }) : [];
+    const tradeNote = trades.length
+      ? ` Or reach out to ${trades.map((t) => `${t.team}${t.eliminated ? " (out of the playoffs)" : ""} for ${t.player.name} (${t.player.points})`).join(", or ")}.`
+      : "";
+    const when = multi && a.week ? `Week ${a.week}, ` : "";
+    const what = !a.replace
+      ? `${when}${posName(a.position)}: nobody to start. Pick up ${best.name} (${best.points}) from waivers or free agents.`
+      : missing
+        ? `${when}${posName(a.position)}: ${a.replace.name} ${a.replace.noGame ? "is on bye" : `is ${a.replace.injury}`}${multi && a.week ? "" : " this week"}, so you have nobody good to start. Pick up ${best.name} (${best.points}) from waivers or free agents.`
+        : `${when}${posName(a.position)}: ${a.replace.name} is projected ${a.replace.points ?? 0}. ${best.name} (${best.points}) could be about +${best.gain} for this game.`;
+    worth.push({ ...a, options, drop, trades });
     game.push({
       kind: "add",
       position: a.position,
-      text: `${a.replace ? `${posName(a.position)}: ${a.replace.name} is projected ${a.replace.points ?? 0}${a.replace.noGame ? " (bye)" : ""}. ${best.name} (${best.points}) could be about +${best.gain} for this game.` : `${posName(a.position)}: nobody to start. Add ${best.name} (${best.points}).`} ${drop.text}${keepNote}`,
+      week: a.week ?? null,
+      text: `${what} ${drop.text}${keepNote}${backNote}${tradeNote}`,
       options,
       drop,
+      trades,
     });
   }
   const myRanks = ranks.get(me.teamId) || {};
@@ -626,19 +671,21 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
         .sort((a, b) => (b.perGame || 0) - (a.perGame || 0))
         .slice(0, 3)
         .map((p) => ({ ...brief(p), perGame: p.perGame, gain: round((p.perGame || 0) - floor) }));
-      // Trade options show even while trades are closed (marked as for when they open), but not in the playoffs.
-      const trades = phase !== "regular"
+      // Trade options show even while trades are closed (marked as for when they open). In the playoffs,
+      // only while the league still allows trades.
+      const trades = phase !== "regular" && deadlinePassed
         ? []
         : season
             .filter((l) => l.teamId !== me.teamId)
-            .flatMap((l) => l.lineup.bench.filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 1).map((p) => ({ team: l.name, teamId: l.teamId, player: { ...brief(p), perGame: p.perGame }, gain: round((p.perGame || 0) - floor) })))
-            .sort((a, b) => b.gain - a.gain)
+            .flatMap((l) => l.lineup.bench.filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 1).map((p) => ({ team: l.name, teamId: l.teamId, eliminated: Boolean(l.eliminated), player: { ...brief(p), perGame: p.perGame }, gain: round((p.perGame || 0) - floor) })))
+            // Teams out of the playoff race first: they're the likeliest to deal.
+            .sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || b.gain - a.gain)
             .slice(0, 3);
       const gap = round(r.avg - r.points);
       const how = [];
       const drop = fa.length ? dropFor(plan, fa[0], worst) : null;
       if (fa.length) how.push(`add ${fa.map((p) => `${p.name} (${p.perGame} a game)`).join(" or ")}${drop ? (drop.none ? " (you have an open roster spot)" : `, dropping ${drop.name}`) : ""}`);
-      if (trades.length) how.push(`${deadlinePassed ? "when trades open, " : ""}trade for ${trades.map((t) => `${t.player.name} (${t.player.perGame} a game, on ${t.team}'s bench)`).join(" or ")}`);
+      if (trades.length) how.push(`${deadlinePassed ? "when trades open, " : ""}reach out to ${trades.map((t) => `${t.team}${t.eliminated ? " (out of the playoffs)" : ""} for ${t.player.name} (${t.player.perGame} a game, on their bench)`).join(" or ")}`);
       league.push({
         position: r.pos,
         rank: r.rank,
@@ -654,7 +701,7 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
       });
     }
   }
-  const tradeNote = phase !== "regular" ? "Trades are currently closed for the playoffs, so for now the fixes are free agents." : deadlinePassed ? "Trades are currently closed, so for now the fixes are free agents. When trades open, the trade options above are worth a look." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
+  const tradeNote = phase !== "regular" && deadlinePassed ? "Trades are closed (the league's trade deadline has passed), so the fixes are free agents." : deadlinePassed ? "Trades are currently closed, so for now the fixes are free agents. When trades open, the trade options above are worth a look." : deadline ? `Trades close ${deadline.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET, with a 1-day review.` : "";
   return { gameStrong, game, strong, league, tradeNote, opponent: oppName, plan, adds: worth };
 }
 const posName = (p) => (p === "DST" ? "D/ST" : p);
@@ -688,7 +735,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     });
   const lineups = (league.teams || []).map((t) => {
     const players = teamPlayers(t);
-    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), players, lineupSlots: league.slots, lineup: bestLineup(players, league.slots) };
+    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), eliminated: Boolean(t.eliminated), players, lineupSlots: league.slots, lineup: bestLineup(players, league.slots) };
   });
   const me = lineups.find((l) => l.teamId === String(mineId));
   const them = lineups.find((l) => l.teamId === String(oppId));
@@ -724,8 +771,21 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
   const deadlinePassed = Boolean(deadline && now > deadline);
   const edges = slotEdges(meNow.lineup, themNow.lineup);
   const moves = lineupMoves(meNow.players, league.slots);
-  const adds = pickups(me.lineup, freeAgents);
-  const trades = phase === "regular" ? tradeIdeas(me.teamId, lineups.filter((l) => l.players.length), ranks) : [];
+  // Pickups week by week: a starter on bye (or out) leaves a hole that week, so free agents are judged on
+  // that week's projection against that week's lineup. In a two-week round, this week and the next.
+  const faRaw = pool.filter((p) => !rostered.has(Number(p.id)) && POSITIONS.includes(p.position));
+  const weekPoints = (pl, w) => {
+    const raw = byId.get(Number(pl.playerId));
+    return raw ? matchupProjection(raw, [w], hasWeekBy, byes).points : 0;
+  };
+  const faWeek = (w) => freeAgents.map((f, i) => ({ ...f, proj: matchupProjection(faRaw[i], [w], hasWeekBy, byes) }));
+  const ahead = multi ? weeks.filter((w) => w >= cur) : [cur];
+  const adds = ahead.flatMap((w) => {
+    const lineup = multi ? meWeeks.find((x) => x.week === w).lineup : me.lineup;
+    return pickups(lineup, multi ? faWeek(w) : freeAgents).map((a) => ({ ...a, week: w }));
+  });
+  // Trades: whenever the league still allows them (the playoffs too, until the deadline).
+  const trades = !deadlinePassed ? tradeIdeas(me.teamId, lineups.filter((l) => l.players.length), ranks) : [];
   const chance = multi ? winChance(roundLineup(meWeeks, meTotal), roundLineup(themWeeks, themTotal)) : winChance(me.lineup, them.lineup);
   const side = (l, now, total) => ({
     teamId: l.teamId,
@@ -755,7 +815,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
         };
       })
     : null;
-  const improve = improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges, oppName: them.name, leagueSettings: league });
+  const improve = improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges, oppName: them.name, leagueSettings: league, benchNow: meNow.lineup.bench, multi, weekPoints });
   return {
     week,
     weeks,
@@ -818,4 +878,4 @@ function fromPreset(preset = PRESET) {
   };
 }
 
-module.exports = { rosterPlan, dropFor, byeIndex, isBye, matchupWeeks, weekProjection, matchupProjection, poolHasWeek, bestLineup, lineupMoves, leagueRanks, strengths, pickups, tradeIdeas, winChance, slotEdges, analyzeMatchup, rosterProblems, fromPreset };
+module.exports = { rosterPlan, dropFor, holeTrades, byeIndex, isBye, matchupWeeks, weekProjection, matchupProjection, poolHasWeek, bestLineup, lineupMoves, leagueRanks, strengths, pickups, tradeIdeas, winChance, slotEdges, analyzeMatchup, rosterProblems, fromPreset };
