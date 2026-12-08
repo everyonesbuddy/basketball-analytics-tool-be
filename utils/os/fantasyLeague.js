@@ -693,30 +693,68 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
   const me = lineups.find((l) => l.teamId === String(mineId));
   const them = lineups.find((l) => l.teamId === String(oppId));
   if (!me || !them) return null;
+  // A two-week playoff round is two lineups, set week by week, and the score is both weeks added up.
+  // So each week gets its own best lineup (a player on bye in one week doesn't start that week), and
+  // the matchup total is the sum of the two. The lineup shown is the week you're in.
+  const multi = weeks.length > 1;
+  const cur = weeks.includes(week) ? week : weeks[0];
+  const weekView = (players, w) =>
+    players.map((pl) => {
+      const raw = byId.get(Number(pl.playerId));
+      return { ...pl, proj: raw ? matchupProjection(raw, [w], hasWeekBy, byes) : { points: 0, source: "none", weeks: [] } };
+    });
+  const byWeekOf = (l) => weeks.map((w) => {
+    const players = weekView(l.players, w);
+    return { week: w, players, lineup: bestLineup(players, league.slots) };
+  });
+  const meWeeks = multi ? byWeekOf(me) : null;
+  const themWeeks = multi ? byWeekOf(them) : null;
+  const sum = (ws) => round(ws.reduce((a, x) => a + x.lineup.total, 0));
+  const meNow = multi ? meWeeks.find((x) => x.week === cur) : { players: me.players, lineup: me.lineup };
+  const themNow = multi ? themWeeks.find((x) => x.week === cur) : { players: them.players, lineup: them.lineup };
+  const meTotal = multi ? sum(meWeeks) : me.lineup.total;
+  const themTotal = multi ? sum(themWeeks) : them.lineup.total;
+  // The chance over the round: both weeks' starters add to the spread.
+  const roundLineup = (ws, total) => ({ starters: ws.flatMap((x) => x.lineup.starters), total });
   const ranks = leagueRanks(lineups.filter((l) => l.players.length));
   const freeAgents = pool
     .filter((p) => !rostered.has(Number(p.id)) && POSITIONS.includes(p.position))
     .map((p) => ({ playerId: Number(p.id), name: p.name, position: p.position, team: p.team?.abbreviation || "", ownershipPct: p.ownershipPct ?? null, proj: matchupProjection(p, weeks, hasWeekBy, byes), perGame: perGame(p, week) }));
   const deadline = league.tradeDeadline ? new Date(league.tradeDeadline) : null;
   const deadlinePassed = Boolean(deadline && now > deadline);
-  const edges = slotEdges(me.lineup, them.lineup);
-  const moves = lineupMoves(me.players, league.slots);
+  const edges = slotEdges(meNow.lineup, themNow.lineup);
+  const moves = lineupMoves(meNow.players, league.slots);
   const adds = pickups(me.lineup, freeAgents);
   const trades = phase === "regular" ? tradeIdeas(me.teamId, lineups.filter((l) => l.players.length), ranks) : [];
-  const chance = winChance(me.lineup, them.lineup);
-  const side = (l) => ({
+  const chance = multi ? winChance(roundLineup(meWeeks, meTotal), roundLineup(themWeeks, themTotal)) : winChance(me.lineup, them.lineup);
+  const side = (l, now, total) => ({
     teamId: l.teamId,
     name: l.name,
-    total: l.lineup.total,
-    starters: l.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })),
-    bench: l.lineup.bench.map(brief),
-    ir: l.lineup.ir.map(brief),
+    total,
+    starters: now.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })),
+    bench: now.lineup.bench.map(brief),
+    ir: now.lineup.ir.map(brief),
     ranks: ranks.get(l.teamId) || {},
     ...strengths(ranks.get(l.teamId) || {}),
-    flags: flags(l.lineup),
+    flags: flags(now.lineup),
   });
-  const mine = side(me);
-  const theirs = side(them);
+  const mine = side(me, meNow, meTotal);
+  const theirs = side(them, themNow, themTotal);
+  // Each week of a two-week round: its own best lineup, the lineup changes for it, and both totals.
+  const byWeek = multi
+    ? weeks.map((w, i) => {
+        const a = meWeeks[i];
+        const b = themWeeks[i];
+        return {
+          week: w,
+          current: w === cur,
+          played: w < cur,
+          mine: { total: a.lineup.total, starters: a.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })), flags: flags(a.lineup) },
+          theirs: { total: b.lineup.total, starters: b.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })) },
+          moves: lineupMoves(a.players, league.slots),
+        };
+      })
+    : null;
   const improve = improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePassed, deadline, edges, oppName: them.name, leagueSettings: league });
   return {
     week,
@@ -728,6 +766,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     theirs,
     chance,
     margin: round(mine.total - theirs.total),
+    byWeek,
     edges,
     moves,
     adds: improve.adds,

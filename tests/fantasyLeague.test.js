@@ -103,12 +103,36 @@ test("head-to-head, league ranks, free agents, trade ideas", () => {
   assert.ok(!after.ideas.some((i) => i.startsWith("Trade idea")), "no trade ideas after the deadline");
 });
 
-test("playoff matchups add up both weeks", () => {
+test("playoff matchups add up both weeks, each week its own lineup", () => {
   const { lg, pool } = league();
   const r = L.analyzeMatchup({ league: lg, pool, week: 14, mineId: "a", oppId: "b" });
   assert.deepEqual(r.weeks, [14, 15]);
-  assert.equal(r.mine.starters[0].player.points, 40, "the QB's two weeks");
+  assert.equal(r.mine.starters[0].player.points, 20, "the lineup shown is this week's");
+  assert.equal(r.byWeek.length, 2);
+  assert.equal(r.mine.total, Math.round((r.byWeek[0].mine.total + r.byWeek[1].mine.total) * 10) / 10, "the round total is both weeks added up");
+  assert.equal(r.byWeek[0].current, true);
   assert.equal(r.trades.length, 0, "no trades in the playoffs");
+});
+
+test("a player off in one week of a playoff round starts only the week he plays", () => {
+  const { lg, pool, me } = league();
+  // On bye in week 14, big in week 15. Added up (0 + 30) he'd beat My WR2 (11 + 11), but he can't play week 14.
+  const late = { id: 999, name: "Late WR", position: "WR", team: { abbreviation: "NFL" }, ownershipPct: 50, weeklySplits: [{ scoringPeriodId: 15, isProjection: true, appliedTotal: 30 }] };
+  const mine = lg.teams[0];
+  const lg2 = { ...lg, teams: [{ ...mine, players: [...mine.players, { playerId: 999, name: "Late WR", position: "WR", slot: "BE" }] }, lg.teams[1]] };
+  const r = L.analyzeMatchup({ league: lg2, pool: [...pool, late], week: 14, mineId: "a", oppId: "b" });
+  const startsIn = (w) => r.byWeek.find((x) => x.week === w).mine.starters.some((s) => s.player?.name === "Late WR");
+  assert.equal(startsIn(14), false, "sits the week he's off");
+  assert.equal(startsIn(15), true, "starts the week he plays");
+  assert.ok(!r.moves.moves.some((m) => m.start.name === "Late WR"), "this week's moves don't start him");
+  assert.ok(r.byWeek[1].moves.moves.some((m) => m.start.name === "Late WR"), "next week's moves do");
+  assert.ok(r.byWeek[0].mine.starters.some((s) => s.player?.name === me[4].name || s.player?.name === "Bench WR"), "week 14 uses who actually plays");
+
+  // On week 2 of the round, that's the lineup shown, and week 1 is marked played.
+  const r15 = L.analyzeMatchup({ league: lg2, pool: [...pool, late], week: 15, mineId: "a", oppId: "b" });
+  assert.equal(r15.byWeek[0].played, true);
+  assert.equal(r15.byWeek[1].current, true);
+  assert.ok(r15.mine.starters.some((s) => s.player?.name === "Late WR"));
 });
 
 test("roster problems: position maximums, slot counts and who can play where", () => {
