@@ -462,3 +462,50 @@ test("trade partners: sellers first, with where they stand", () => {
   assert.equal(r.standings.them.rank, 2);
   assert.equal(L.analyzeMatchup({ league: { ...open, standingsWeek: 11 }, pool, week: 14, mineId: "a", oppId: "b", schedules }).standings.stale, true);
 });
+
+// Week 14 of a two-week round: McBride (TE) and Aubrey (K) on bye, Drew Stevens (a one-week kicker) on the
+// bench, Eagles D/ST starting with Bears D/ST a clear upgrade on waivers, and a full roster.
+function crowdedWeek() {
+  let id = 7000;
+  const P2 = (name, position, pts, { weeks = [10, 11, 12, 13, 14, 15], team = null } = {}) => ({ id: id++, name, position, team: team || { abbreviation: "NFL" }, ownershipPct: 60, weeklySplits: weeks.map((w) => ({ scoringPeriodId: w, isProjection: w >= 14, appliedTotal: pts })) });
+  const lg0 = L.fromPreset();
+  const mcb = P2("Trey McBride", "TE", 15, { weeks: [10, 11, 12, 13, 15], team: { abbreviation: "ARI", proTeamId: 22 } });
+  const aubrey = P2("Brandon Aubrey", "K", 11, { weeks: [10, 11, 12, 13, 15], team: { abbreviation: "DAL", proTeamId: 6 } });
+  const mine = [
+    [P2("QB1", "QB", 21), "QB"], [P2("RB1", "RB", 16), "RB"], [P2("RB2", "RB", 13), "RB"], [P2("WR1", "WR", 17), "WR"], [P2("WR2", "WR", 14), "WR"],
+    [mcb, "TE"], [P2("FLX", "WR", 12), "FLEX"], [P2("Eagles D/ST", "DST", 5), "DST"], [aubrey, "K"],
+    [P2("Drew Stevens", "K", 7), "BE"], [P2("RB3", "RB", 9), "BE"], [P2("WR4", "WR", 8.5), "BE"], [P2("RB4", "RB", 8), "BE"], [P2("QB2", "QB", 12), "BE"], [P2("WR5", "WR", 7.5), "BE"], [P2("RB5", "RB", 7), "BE"],
+  ];
+  const fa = [P2("AJ Barner", "TE", 8), P2("Bears D/ST", "DST", 8.5)];
+  const opp = [P2("O QB", "QB", 18), P2("O RB", "RB", 14), P2("O RB2", "RB", 12), P2("O WR", "WR", 13), P2("O WR2", "WR", 11), P2("O TE", "TE", 10), P2("O K", "K", 7), P2("O D", "DST", 6), P2("O FLEX", "WR", 9)];
+  const league = {
+    ...lg0,
+    teams: [
+      { _id: "a", name: "Mine", mine: true, players: mine.map(([p, slot]) => ({ playerId: p.id, name: p.name, position: p.position, slot })) },
+      { _id: "b", name: "Them", players: opp.map((p) => ({ playerId: p.id, name: p.name, position: p.position, slot: "BE" })) },
+    ],
+  };
+  const schedules = [
+    { proTeamId: 22, abbrev: "ARI", byeWeek: 14, weeks: [10, 11, 12, 13, 15] },
+    { proTeamId: 6, abbrev: "DAL", byeWeek: 14, weeks: [10, 11, 12, 13, 15] },
+  ];
+  return L.analyzeMatchup({ league, pool: [...mine.map(([p]) => p), ...fa, ...opp], week: 14, mineId: "a", oppId: "b", schedules, now: new Date("2026-12-09T12:00:00Z") });
+}
+
+test("the week's moves add up: one drop per pickup, nobody starting this week dropped, the one-week kicker kept", () => {
+  const r = crowdedWeek();
+  const wp = r.improve.weekPlan;
+  assert.ok(wp, "a plan for the week");
+  const steps = wp.steps.map((x) => x.text);
+  assert.match(steps[0], /start Drew Stevens/, "the kicker filling in for Aubrey starts");
+  const te = wp.steps.find((x) => x.add === "AJ Barner");
+  assert.ok(te, "Barner for McBride's bye");
+  assert.ok(!["Eagles D/ST", "Drew Stevens", "Trey McBride", "Brandon Aubrey"].includes(te.drop), `not ${te.drop}: starting this week, on bye, or a keeper`);
+  const dst = wp.steps.find((x) => x.add === "Bears D/ST");
+  assert.equal(dst.drop, "Eagles D/ST", "the D/ST swap uses its own drop");
+  // Every drop is used once.
+  const drops = wp.steps.filter((x) => x.drop).map((x) => x.drop);
+  assert.equal(new Set(drops).size, drops.length);
+  assert.match(wp.text, /Keep Drew Stevens this week: he starts for you\. After the week he's the first to drop\./);
+  assert.match(wp.text, /Trey McBride is back after his bye, so AJ Barner can go then\./);
+});
