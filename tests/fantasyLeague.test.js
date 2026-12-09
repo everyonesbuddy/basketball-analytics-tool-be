@@ -111,7 +111,7 @@ test("playoff matchups add up both weeks, each week its own lineup", () => {
   assert.equal(r.byWeek.length, 2);
   assert.equal(r.mine.total, Math.round((r.byWeek[0].mine.total + r.byWeek[1].mine.total) * 10) / 10, "the round total is both weeks added up");
   assert.equal(r.byWeek[0].current, true);
-  assert.equal(r.trades.length, 0, "no trades in the playoffs");
+  assert.equal(r.trades.length, 0, "no trades once the league's deadline has passed");
 });
 
 test("a player off in one week of a playoff round starts only the week he plays", () => {
@@ -178,7 +178,7 @@ test("the lineup fix says why, and where to improve covers this game and the sea
   assert.ok(season, "TE is a season-long weakness");
   assert.equal(season.freeAgents[0].name, "Free TE");
   assert.equal(season.trades[0].player.name, "Their bench TE");
-  assert.match(season.text, /Potential fixes: add Free TE \(10 a game\) \(you have an open roster spot\), or trade for Their bench TE \(9 a game, on Them's bench\)\./);
+  assert.match(season.text, /Potential fixes: add Free TE \(10 a game\) \(you have an open roster spot\), or reach out to Them for Their bench TE \(9 a game, on their bench\)\./);
   assert.match(r.improve.tradeNote, /Trades close Dec 2/);
 });
 
@@ -352,4 +352,58 @@ test("GM tiers: untouchables, core starters, protected depth, trade chips, the c
   const cuffed = players.map((p) => (p.name === "Charbonnet" ? { ...p, team: "CAR" } : p));
   const withCuff = L.rosterPlan({ mine: { ...mine, players: cuffed, lineup: L.bestLineup(cuffed, lg.slots) }, season: [mine, other], freeAgents: fas, league: lg, phase: "regular", deadlinePassed: true, ranks: weakWr });
   assert.match(withCuff.depth.find((d) => d.name === "Charbonnet").why, /Handcuff to Hubbard/);
+});
+
+// Your star TE is on bye in week 14 of a two-week playoff round and the roster is full of bench
+// players worth more a game than any free agent TE: it still says who to pick up and who to drop.
+function byeHole({ eliminated = false } = {}) {
+  let id = 5000;
+  const P2 = (name, position, pts, weeks = [11, 12, 13, 14, 15]) => ({ id: id++, name, position, team: { abbreviation: "NFL" }, ownershipPct: 60, weeklySplits: weeks.map((w) => ({ scoringPeriodId: w, isProjection: w >= 13, appliedTotal: pts })) });
+  const lg0 = L.fromPreset();
+  const size = Object.entries(lg0.slots).reduce((a, [k, n]) => a + (k === "IR" ? 0 : n), 0);
+  const star = { ...P2("Star TE", "TE", 14, [11, 12, 13, 15]), team: { abbreviation: "ARI", proTeamId: 22 } };
+  const core = [P2("QB1", "QB", 20), P2("RB1", "RB", 15), P2("RB2", "RB", 13), P2("WR1", "WR", 16), P2("WR2", "WR", 14), star, P2("K1", "K", 8), P2("D1", "DST", 7), P2("WR3", "WR", 12)];
+  const bench = [];
+  while (core.length + bench.length < size) bench.push(P2(`Bench ${bench.length}`, ["RB", "WR", "QB"][bench.length % 3], 11 - bench.length * 0.3));
+  const fa = [P2("Waiver TE", "TE", 7), P2("Waiver TE2", "TE", 6)];
+  const opp = [P2("O QB", "QB", 18), P2("O RB", "RB", 14), P2("O RB2", "RB", 12), P2("O WR", "WR", 13), P2("O WR2", "WR", 11), P2("O TE", "TE", 10), P2("O TE2", "TE", 8.5), P2("O K", "K", 7), P2("O D", "DST", 6), P2("O FLEX", "WR", 9)];
+  const third = [P2("X QB", "QB", 15), P2("X TE", "TE", 12), P2("X WR", "WR", 10), P2("X WR2", "WR", 10), P2("X WR3", "WR", 10), P2("X RB", "RB", 10), P2("X RB2", "RB", 10), P2("X TE2", "TE", 8)];
+  const slot = (p) => ({ playerId: p.id, name: p.name, position: p.position, slot: "BE" });
+  const league = {
+    ...lg0,
+    teams: [
+      { _id: "a", name: "Mine", mine: true, players: [...core, ...bench].map(slot) },
+      { _id: "b", name: "Them", players: opp.map(slot) },
+      { _id: "c", name: "Last Place", eliminated, players: third.map(slot) },
+    ],
+  };
+  return { league, pool: [...core, ...bench, ...fa, ...opp, ...third], schedules: [{ proTeamId: 22, abbrev: "ARI", byeWeek: 14, weeks: [11, 12, 13, 15] }] };
+}
+
+test("a starter on bye: pick up a free agent for that week, with a drop, even on a full roster", () => {
+  const { league, pool, schedules } = byeHole();
+  const r = L.analyzeMatchup({ league, pool, week: 14, mineId: "a", oppId: "b", schedules, now: new Date("2026-12-09T12:00:00Z") });
+  const add = r.improve.game.find((g) => g.kind === "add" && g.position === "TE");
+  assert.ok(add, "suggests a TE");
+  assert.equal(add.week, 14);
+  assert.equal(add.options[0].name, "Waiver TE");
+  assert.match(add.text, /^Week 14, TE: Star TE is on bye, so you have nobody good to start\. Pick up Waiver TE \(7\) from waivers or free agents\. To make room: drop Bench \d+/);
+  assert.match(add.text, /Star TE is back after his bye, so Waiver TE can go then\./);
+  // Never the star on bye, and never one of your starters or best players: the drop is chosen across
+  // positions by value, not TE for TE.
+  const keep = new Set([...r.improve.plan.untouchable, ...r.improve.plan.core].map((x) => x.playerId));
+  assert.notEqual(add.drop.name, "Star TE");
+  assert.ok(!keep.has(add.drop.playerId), "not a starter or one of your best");
+  assert.notEqual(add.drop.position, "TE", "here the one to spare is a bench player at another position");
+  assert.ok(!r.improve.game.some((g) => g.kind === "add" && g.week === 15 && g.position === "TE"), "nothing needed in week 15: he's back");
+  assert.deepEqual(add.trades, [], "the league's trade deadline has passed");
+});
+
+test("while trades are open: reach out for another team's bench player, teams out of the playoffs first", () => {
+  const { league, pool, schedules } = byeHole({ eliminated: true });
+  const open = { ...league, tradeDeadline: "2026-12-20T17:00:00.000Z" };
+  const r = L.analyzeMatchup({ league: open, pool, week: 14, mineId: "a", oppId: "b", schedules, now: new Date("2026-12-09T12:00:00Z") });
+  const add = r.improve.game.find((g) => g.kind === "add" && g.position === "TE");
+  assert.deepEqual(add.trades.map((t) => [t.team, t.player.name, t.eliminated]), [["Last Place", "X TE2", true], ["Them", "O TE2", false]]);
+  assert.match(add.text, /Or reach out to Last Place \(out of the playoffs\) for X TE2 \(8\), or Them for O TE2 \(8\.5\)\./);
 });
