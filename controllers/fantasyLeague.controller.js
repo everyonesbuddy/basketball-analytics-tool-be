@@ -9,6 +9,7 @@ const FantasyLeague = require("../models/fantasyLeagueModel");
 const { getPlayerPool } = require("../services/aggregation/draftAssistant");
 const { getFantasySeasonState } = require("../services/espn/fantasySeason.service");
 const { fetchProTeamSchedules } = require("../services/espn/fantasy.service");
+const S = require("../utils/os/fantasyStandings");
 const L = require("../utils/os/fantasyLeague");
 const C = require("../config/os/fantasyLeague");
 
@@ -133,6 +134,41 @@ exports.addTeam = async (req, res) => {
   league.teams.push({ name: str(req.body?.name, 80) || `Team ${league.teams.length + 1}`, players: [] });
   await league.save();
   return res.status(201).json({ success: true, league: league.toObject() });
+};
+
+/**
+ * PUT /fantasy-leagues/:id/standings { week, teams: [{ teamId, wins, losses, ties, status }] }
+ * Saves the standings as of a week. status: "in" | "bubble" | "out" | null (worked out).
+ */
+exports.saveStandings = async (req, res) => {
+  const league = await load(req);
+  if (!league) return fail(res, 404, "League not found");
+  const b = req.body || {};
+  const n = (v) => Math.max(0, Math.min(30, Math.round(Number(v) || 0)));
+  for (const row of Array.isArray(b.teams) ? b.teams : []) {
+    const team = league.teams.id(row.teamId);
+    if (!team) continue;
+    if (row.wins !== undefined) team.wins = n(row.wins);
+    if (row.losses !== undefined) team.losses = n(row.losses);
+    if (row.ties !== undefined) team.ties = n(row.ties);
+    if (row.status !== undefined) {
+      team.status = S.STATUSES.includes(row.status) ? row.status : null;
+      team.eliminated = false; // the status replaces the older mark
+    }
+  }
+  const week = Number(b.week);
+  if (Number.isFinite(week) && week >= 0 && week <= 18) league.standingsWeek = Math.round(week);
+  await league.save();
+  return res.json({ success: true, league: league.toObject() });
+};
+
+/** POST /fantasy-leagues/:id/standings/read { text } — reads pasted standings (doesn't save). */
+exports.readStandings = async (req, res) => {
+  const league = await load(req);
+  if (!league) return fail(res, 404, "League not found");
+  const text = String(req.body?.text || "").slice(0, 20000);
+  if (!text.trim()) return fail(res, 400, "Paste the standings first");
+  return res.json({ success: true, ...S.parseStandings(text, league.teams || []) });
 };
 
 /** A team's name, whether it's yours (only one is), and its roster with each player's slot. */
