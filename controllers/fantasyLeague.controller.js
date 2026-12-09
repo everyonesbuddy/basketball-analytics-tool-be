@@ -151,6 +151,7 @@ exports.saveStandings = async (req, res) => {
     if (row.wins !== undefined) team.wins = n(row.wins);
     if (row.losses !== undefined) team.losses = n(row.losses);
     if (row.ties !== undefined) team.ties = n(row.ties);
+    if (row.pointsFor !== undefined) team.pointsFor = Math.max(0, Math.min(10000, Math.round((Number(row.pointsFor) || 0) * 100) / 100));
     if (row.status !== undefined) {
       team.status = S.STATUSES.includes(row.status) ? row.status : null;
       team.eliminated = false; // the status replaces the older mark

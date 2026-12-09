@@ -552,3 +552,20 @@ test("the matchup report has the waiver plan for this week's pickups", () => {
   assert.ok(r.waivers, "waivers in the report");
   assert.equal(r.waivers.needsStandings, true, "this league has no records yet");
 });
+
+test("standings: the same record is broken by points scored, and so is the waiver order", () => {
+  const lg = { playoffTeams: 4, teams: [
+    { _id: "mo", name: "Mo", wins: 8, losses: 5, pointsFor: 1480.2 },
+    { _id: "me", name: "Mia", mine: true, wins: 8, losses: 5, pointsFor: 1523.4 },
+    { _id: "z", name: "Zed", wins: 10, losses: 3, pointsFor: 1400 },
+  ] };
+  const rows = S.standings(lg);
+  assert.deepEqual(rows.map((r) => [r.name, r.rank]), [["Zed", 1], ["Mia", 2], ["Mo", 3]]);
+  // Waivers: worst first, so Mo (3rd) claims before Mia (2nd).
+  assert.deepEqual(W.waiverOrder(rows).map((r) => r.name), ["Mo", "Mia", "Zed"]);
+  // Read from ESPN's table, with PF after the record.
+  const teams = [{ _id: "me", name: "Mia" }, { _id: "mo", name: "Mo" }];
+  const table = "1\tMia\t8\t5\t0\t.615\t--\t1,523.4\t1,390.1\n2\tMo\t8\t5\t0\t.615\t--\t1,480.2\t1,402.7\n";
+  assert.deepEqual(S.parseStandings(table, teams).rows.map((r) => [r.name, r.pointsFor]), [["Mia", 1523.4], ["Mo", 1480.2]]);
+  assert.deepEqual(S.parseStandings("Mia 8-5-0 1,523.4 PF   Mo 8-5-0 1480.2", teams).rows.map((r) => r.pointsFor), [1523.4, 1480.2]);
+});
