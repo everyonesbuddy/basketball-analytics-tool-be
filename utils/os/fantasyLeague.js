@@ -9,6 +9,7 @@
 const { STARTING, POSITIONS, FLEX, PRESET } = require("../../config/os/fantasyLeague");
 
 const { standings, standingNote, partnerOrder } = require("./fantasyStandings");
+const { waiverOrder, claimPlan } = require("./fantasyWaivers");
 const round = (n, d = 1) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
 const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const OUT = new Set(["OUT", "INJURY_RESERVE", "SUSPENSION"]);
@@ -940,6 +941,22 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     weekPoints,
     week: cur,
   });
+  // Waiver claims for this week: your place in line (inverse standings), who ahead of you needs the same
+  // players, the order to put claims in, and a backup for each.
+  const nowLineups = Object.fromEntries(
+    lineups.map((l) => [l.teamId, multi ? bestLineup(weekView(l.players, cur), league.slots) : l.lineup]),
+  );
+  const needs = [
+    ...improve.game.filter((g) => g.kind === "add" && (!g.week || g.week === cur)).map((g) => ({ position: g.position, missing: g.missing, options: g.options, drop: g.drop })),
+    ...(improve.weekPlan?.steps || [])
+      .filter((st) => st.kind === "swap")
+      .map((st) => {
+        const sw = (improve.plan.swaps || []).find((x) => x.add.name === st.add);
+        return sw ? { position: sw.add.position, missing: false, options: [{ ...sw.add, points: weekPoints(sw.add, cur) }], drop: sw.drop } : null;
+      })
+      .filter(Boolean),
+  ];
+  const waivers = claimPlan({ needs, order: waiverOrder(tableRows), myId: me.teamId, lineupsNow: nowLineups });
   return {
     week,
     weeks,
@@ -960,6 +977,7 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     ideas: ideas({ me: mine, them: theirs, edges, moves, adds: improve.adds, trades, deadlinePassed, chance }),
     improve,
     league: lineups.map((l) => ({ teamId: l.teamId, name: l.name, mine: l.mine, total: l.lineup.total, players: l.players.length })).sort((a, b) => b.total - a.total),
+    waivers,
     // Standings as last saved; stale when they're from before last week's games.
     standings: {
       week: league.standingsWeek ?? null,
