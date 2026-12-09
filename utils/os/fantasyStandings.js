@@ -29,11 +29,14 @@ function standings(league, { playoffs = false } = {}) {
     wins: t.wins || 0,
     losses: t.losses || 0,
     ties: t.ties || 0,
+    // Points scored (ESPN's PF): breaks ties in the standings, and so in waiver order.
+    pointsFor: Number(t.pointsFor) || 0,
     // A status you set (or the older "out of the playoffs" mark).
     set: STATUSES.includes(t.status) ? t.status : t.eliminated ? "out" : null,
   }));
   const any = teams.some((t) => games(t) > 0);
-  const sorted = [...teams].sort((a, b) => pct(b) - pct(a) || b.wins - a.wins || a.losses - b.losses || a.name.localeCompare(b.name));
+  // Same record: more points scored ranks higher (your league's tiebreaker).
+  const sorted = [...teams].sort((a, b) => pct(b) - pct(a) || b.wins - a.wins || a.losses - b.losses || b.pointsFor - a.pointsFor || a.name.localeCompare(b.name));
   const spots = Math.min(league.playoffTeams || 0, sorted.length);
   const lastIn = sorted[spots - 1];
   const firstOut = sorted[spots];
@@ -99,18 +102,24 @@ function parseStandings(text, teams) {
     // "10-3" or "10-3-0" (ESPN's league page) ...
     const m = /(\d{1,2})\s*-\s*(\d{1,2})(?:\s*-\s*(\d{1,2}))?/.exec(chunk);
     if (m) {
-      rows.push({ teamId: String(f.team._id), name: f.team.name, wins: Number(m[1]), losses: Number(m[2]), ties: m[3] ? Number(m[3]) : 0 });
+      // Points scored, if it's there: the first number of 100 or more after the record.
+      const after = chunk.slice(m.index + m[0].length).replace(/(\d),(\d{3})/g, "$1$2");
+      const pf = (after.match(/\d+(?:\.\d+)?/g) || []).map(Number).find((x) => x >= 100);
+      rows.push({ teamId: String(f.team._id), name: f.team.name, wins: Number(m[1]), losses: Number(m[2]), ties: m[3] ? Number(m[3]) : 0, ...(pf ? { pointsFor: pf } : {}) });
       continue;
     }
     // ... or ESPN's standings table, columns W, L, T, then the win percentage (".769").
-    const nums = chunk.match(/\d*\.\d+|\d+/g) || [];
+    const flat = chunk.replace(/(\d),(\d{3})/g, "$1$2"); // "1,523.4" → "1523.4"
+    const nums = flat.match(/\d*\.\d+|\d+(?:\.\d+)?/g) || [];
     const ints = [];
     for (const n of nums) {
       if (n.includes(".")) break;
       ints.push(Number(n));
     }
     if (ints.length < 2 || ints.length > 3) continue;
-    rows.push({ teamId: String(f.team._id), name: f.team.name, wins: ints[0], losses: ints[1], ties: ints[2] || 0 });
+    // Then GB and PF (points for): PF is the first number of 100 or more after the record.
+    const pf = nums.slice(ints.length).map(Number).find((x) => x >= 100);
+    rows.push({ teamId: String(f.team._id), name: f.team.name, wins: ints[0], losses: ints[1], ties: ints[2] || 0, ...(pf ? { pointsFor: pf } : {}) });
   }
   const got = new Set(rows.map((r) => r.teamId));
   return { rows, missing: teams.filter((t) => !got.has(String(t._id))).map((t) => t.name) };

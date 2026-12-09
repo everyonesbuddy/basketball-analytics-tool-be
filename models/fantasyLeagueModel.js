@@ -20,6 +20,7 @@ const teamSchema = new mongoose.Schema({
   wins: { type: Number, min: 0, max: 30, default: 0 },
   losses: { type: Number, min: 0, max: 30, default: 0 },
   ties: { type: Number, min: 0, max: 30, default: 0 },
+  pointsFor: { type: Number, min: 0, max: 10000, default: 0 }, // points scored: the tiebreaker
   // Playoff status you set ("in", "bubble", "out"); empty = worked out from the standings.
   status: { type: String, enum: ["in", "bubble", "out", null], default: null },
   // Older "out of the playoffs" mark (same as status "out").
