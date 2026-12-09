@@ -389,6 +389,12 @@ test("a starter on bye: pick up a free agent for that week, with a drop, even on
   assert.equal(add.options[0].name, "Waiver TE");
   assert.match(add.text, /^Week 14, TE: Star TE is on bye, so you have nobody good to start\. Pick up Waiver TE \(7\) from waivers or free agents\. To make room: drop Bench \d+/);
   assert.match(add.text, /Star TE is back after his bye, so Waiver TE can go then\./);
+  // Never the star on bye, and never one of your starters or best players: the drop is chosen across
+  // positions by value, not TE for TE.
+  const keep = new Set([...r.improve.plan.untouchable, ...r.improve.plan.core].map((x) => x.playerId));
+  assert.notEqual(add.drop.name, "Star TE");
+  assert.ok(!keep.has(add.drop.playerId), "not a starter or one of your best");
+  assert.notEqual(add.drop.position, "TE", "here the one to spare is a bench player at another position");
   assert.ok(!r.improve.game.some((g) => g.kind === "add" && g.week === 15 && g.position === "TE"), "nothing needed in week 15: he's back");
   assert.deepEqual(add.trades, [], "the league's trade deadline has passed");
 });

@@ -546,11 +546,14 @@ function dropFor(plan, add, replace, { need = false, bench = [] } = {}) {
   if (!need) return null;
   const spare = plan.dropOrder.find((c) => c.playerId !== replace?.playerId);
   if (spare) return { ...spare, text: `To make room: drop ${spare.name} (${posName(spare.position)}, ${spare.perGame} a game), the least valuable player you can spare.` };
+  // Last resort: a backup (your cover at a position), never one of your season starters or best
+  // players, and never the one he's filling in for (a star on bye is still your star).
+  const keepers = new Set([...(plan.untouchable || []), ...(plan.core || [])].map((c) => c.playerId));
   const b = bench
-    .filter((p) => p.playerId !== replace?.playerId)
+    .filter((p) => p.playerId !== replace?.playerId && !keepers.has(p.playerId))
     .sort((x, y) => (x.perGame || 0) - (y.perGame || 0))[0];
   return b
-    ? { ...brief(b), perGame: b.perGame ?? 0, text: `To make room: drop ${b.name} (${posName(b.position)}, ${b.perGame ?? 0} a game), your least valuable bench player.` }
+    ? { ...brief(b), perGame: b.perGame ?? 0, text: `To make room: drop ${b.name} (${posName(b.position)}, ${b.perGame ?? 0} a game), your least valuable backup. Only worth it if winning this week matters more than his depth later.` }
     : null;
 }
 
