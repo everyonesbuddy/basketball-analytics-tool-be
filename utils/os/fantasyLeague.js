@@ -8,6 +8,7 @@
  */
 const { STARTING, POSITIONS, FLEX, PRESET } = require("../../config/os/fantasyLeague");
 
+const { standings, standingNote, partnerOrder } = require("./fantasyStandings");
 const round = (n, d = 1) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
 const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const OUT = new Set(["OUT", "INJURY_RESERVE", "SUSPENSION"]);
@@ -272,11 +273,11 @@ function tradeIdeas(myId, lineups, ranks) {
       // What they're thin at, that you have on your bench.
       const theirWeak = strengths(ranks.get(other.teamId) || {}).weak.map((w) => w.position);
       const offer = mine.lineup.bench.filter((p) => theirWeak.includes(p.position) && !p.proj?.out).sort((a, b) => (b.proj?.points || 0) - (a.proj?.points || 0))[0] || null;
-      ideas.push({ position: pos, team: other.name, teamId: other.teamId, eliminated: Boolean(other.eliminated), get: brief(target), give: offer ? brief(offer) : null, replaces: myWorst ? brief(myWorst) : null, gain: round((target.proj?.points || 0) - (myWorst?.proj?.points || 0)) });
+      ideas.push({ position: pos, team: other.name, teamId: other.teamId, eliminated: other.status === "out", status: other.status || null, note: standingNote(other.standing), get: brief(target), give: offer ? brief(offer) : null, replaces: myWorst ? brief(myWorst) : null, gain: round((target.proj?.points || 0) - (myWorst?.proj?.points || 0)) });
     }
   }
-  // Teams out of the playoff race first: they're the likeliest to deal.
-  return ideas.sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || b.gain - a.gain).slice(0, 6);
+  // Sellers first: teams out of the race, then the bubble, then the rest.
+  return ideas.sort((a, b) => partnerOrder(a.status) - partnerOrder(b.status) || b.gain - a.gain).slice(0, 6);
 }
 
 /** A rough chance to win from the two projections (each starter's score swings about 40% either way). */
@@ -568,10 +569,11 @@ function holeTrades({ myId, lineups, position, floor, week, weekPoints }) {
     .flatMap((l) =>
       l.lineup.bench
         .filter((p) => p.position === position && !p.proj?.out)
-        .map((p) => ({ team: l.name, teamId: l.teamId, eliminated: Boolean(l.eliminated), player: { ...brief(p), perGame: p.perGame ?? null, points: weekPoints(p, week) } })),
+        .map((p) => ({ team: l.name, teamId: l.teamId, eliminated: l.status === "out", status: l.status || null, note: standingNote(l.standing), player: { ...brief(p), perGame: p.perGame ?? null, points: weekPoints(p, week) } })),
     )
     .filter((t) => (t.player.points || 0) > floor + 0.5)
-    .sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || (b.player.points || 0) - (a.player.points || 0))
+    // Sellers first: teams out of the race, then the bubble, then the rest.
+    .sort((a, b) => partnerOrder(a.status) - partnerOrder(b.status) || (b.player.points || 0) - (a.player.points || 0))
     .slice(0, 3);
 }
 
@@ -618,7 +620,7 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
     // Or trade for one: another team's bench player at that position (when trades are open).
     const trades = missing && weekPoints && !deadlinePassed ? holeTrades({ myId: me.teamId, lineups, position: a.position, floor: a.replace?.points || 0, week: a.week, weekPoints }) : [];
     const tradeNote = trades.length
-      ? ` Or reach out to ${trades.map((t) => `${t.team}${t.eliminated ? " (out of the playoffs)" : ""} for ${t.player.name} (${t.player.points})`).join(", or ")}.`
+      ? ` Or reach out to ${trades.map((t) => `${t.team}${t.note ? ` (${t.note})` : ""} for ${t.player.name} (${t.player.points})`).join(", or ")}.`
       : "";
     const when = multi && a.week ? `Week ${a.week}, ` : "";
     const what = !a.replace
@@ -680,15 +682,15 @@ function improvements({ me, lineups, freeAgents, adds, moves, phase, deadlinePas
         ? []
         : season
             .filter((l) => l.teamId !== me.teamId)
-            .flatMap((l) => l.lineup.bench.filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 1).map((p) => ({ team: l.name, teamId: l.teamId, eliminated: Boolean(l.eliminated), player: { ...brief(p), perGame: p.perGame }, gain: round((p.perGame || 0) - floor) })))
-            // Teams out of the playoff race first: they're the likeliest to deal.
-            .sort((a, b) => Number(b.eliminated) - Number(a.eliminated) || b.gain - a.gain)
+            .flatMap((l) => l.lineup.bench.filter((p) => p.position === r.pos && (p.perGame || 0) > floor + 1).map((p) => ({ team: l.name, teamId: l.teamId, eliminated: l.status === "out", status: l.status || null, note: standingNote(l.standing), player: { ...brief(p), perGame: p.perGame }, gain: round((p.perGame || 0) - floor) })))
+            // Sellers first: teams out of the race, then the bubble.
+            .sort((a, b) => partnerOrder(a.status) - partnerOrder(b.status) || b.gain - a.gain)
             .slice(0, 3);
       const gap = round(r.avg - r.points);
       const how = [];
       const drop = fa.length ? dropFor(plan, fa[0], worst) : null;
       if (fa.length) how.push(`add ${fa.map((p) => `${p.name} (${p.perGame} a game)`).join(" or ")}${drop ? (drop.none ? " (you have an open roster spot)" : `, dropping ${drop.name}`) : ""}`);
-      if (trades.length) how.push(`${deadlinePassed ? "when trades open, " : ""}reach out to ${trades.map((t) => `${t.team}${t.eliminated ? " (out of the playoffs)" : ""} for ${t.player.name} (${t.player.perGame} a game, on their bench)`).join(" or ")}`);
+      if (trades.length) how.push(`${deadlinePassed ? "when trades open, " : ""}reach out to ${trades.map((t) => `${t.team}${t.note ? ` (${t.note})` : ""} for ${t.player.name} (${t.player.perGame} a game, on their bench)`).join(" or ")}`);
       league.push({
         position: r.pos,
         rank: r.rank,
@@ -718,6 +720,9 @@ const ordinal = (n) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 ===
 function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), schedules = null }) {
   const byes = schedules?.length ? byeIndex(schedules) : null;
   const { weeks, label, phase } = matchupWeeks(league, week);
+  // Standings as you last saved them: who's in, on the bubble, or out (sellers first in trades).
+  const tableRows = standings(league, { playoffs: phase !== "regular" });
+  const table = new Map(tableRows.map((r) => [r.teamId, r]));
   const hasWeekBy = new Map(weeks.map((w) => [w, poolHasWeek(pool, w)]));
   const byId = new Map(pool.map((p) => [Number(p.id), p]));
   const rostered = new Set();
@@ -738,7 +743,8 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     });
   const lineups = (league.teams || []).map((t) => {
     const players = teamPlayers(t);
-    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), eliminated: Boolean(t.eliminated), players, lineupSlots: league.slots, lineup: bestLineup(players, league.slots) };
+    const row = table.get(String(t._id)) || null;
+    return { teamId: String(t._id), name: t.name, mine: Boolean(t.mine), status: row?.status || null, eliminated: row?.status === "out", standing: row, players, lineupSlots: league.slots, lineup: bestLineup(players, league.slots) };
   });
   const me = lineups.find((l) => l.teamId === String(mineId));
   const them = lineups.find((l) => l.teamId === String(oppId));
@@ -839,6 +845,13 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     ideas: ideas({ me: mine, them: theirs, edges, moves, adds: improve.adds, trades, deadlinePassed, chance }),
     improve,
     league: lineups.map((l) => ({ teamId: l.teamId, name: l.name, mine: l.mine, total: l.lineup.total, players: l.players.length })).sort((a, b) => b.total - a.total),
+    // Standings as last saved; stale when they're from before last week's games.
+    standings: {
+      week: league.standingsWeek ?? null,
+      stale: league.standingsWeek === null || league.standingsWeek === undefined || league.standingsWeek < week - 1,
+      rows: tableRows,
+      them: table.get(String(oppId)) || null,
+    },
   };
 }
 

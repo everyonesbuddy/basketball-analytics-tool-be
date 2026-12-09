@@ -405,5 +405,60 @@ test("while trades are open: reach out for another team's bench player, teams ou
   const r = L.analyzeMatchup({ league: open, pool, week: 14, mineId: "a", oppId: "b", schedules, now: new Date("2026-12-09T12:00:00Z") });
   const add = r.improve.game.find((g) => g.kind === "add" && g.position === "TE");
   assert.deepEqual(add.trades.map((t) => [t.team, t.player.name, t.eliminated]), [["Last Place", "X TE2", true], ["Them", "O TE2", false]]);
-  assert.match(add.text, /Or reach out to Last Place \(out of the playoffs\) for X TE2 \(8\), or Them for O TE2 \(8\.5\)\./);
+  assert.match(add.text, /Or reach out to Last Place \(out of the playoffs: likely to sell\) for X TE2 \(8\), or Them for O TE2 \(8\.5\)\./);
+});
+
+const S = require("../utils/os/fantasyStandings");
+
+test("standings: ranked by record, in / bubble / out from the playoff spots, your marks win", () => {
+  const T = (id, name, wins, losses, extra = {}) => ({ _id: id, name, wins, losses, ties: 0, ...extra });
+  const lg = {
+    playoffTeams: 4,
+    teams: [T("a", "Aces", 10, 3), T("b", "Bears", 9, 4), T("c", "Cats", 8, 5), T("d", "Dogs", 7, 6), T("e", "Eels", 7, 6), T("f", "Foxes", 6, 7), T("g", "Gnus", 3, 10), T("h", "Hawks", 2, 11, { status: "in" })],
+  };
+  const rows = S.standings(lg);
+  assert.deepEqual(rows.map((r) => [r.name, r.rank, r.status]), [
+    ["Aces", 1, "in"], ["Bears", 2, "in"], ["Cats", 3, "in"],
+    ["Dogs", 4, "bubble"], // the first team out is level with them
+    ["Eels", 5, "bubble"], ["Foxes", 6, "bubble"], // within a game of the last spot
+    ["Gnus", 7, "out"],
+    ["Hawks", 8, "in"], // you said so
+  ]);
+  assert.equal(S.standingNote(rows[6]), "7th, 3-10, out of the playoffs: likely to sell");
+  // In the playoffs: outside the bracket is out.
+  const p = S.standings(lg, { playoffs: true });
+  assert.equal(p.find((r) => r.name === "Eels").status, "out");
+  // No records yet: nothing worked out, only what you set.
+  assert.equal(S.standings({ playoffTeams: 4, teams: [T("x", "X", 0, 0)] })[0].status, null);
+});
+
+test("standings: read from a paste of ESPN's standings, either layout", () => {
+  const teams = [{ _id: "a", name: "Aces" }, { _id: "b", name: "Big Bears" }, { _id: "c", name: "Bears" }, { _id: "d", name: "Dogs" }];
+  // ESPN's standings table: rank, team (and owner), W, L, T, PCT, GB.
+  const table = "RK\tTEAM\tW\tL\tT\tPCT\tGB\n1\tAces (Sam Lee)\t10\t3\t0\t.769\t--\n2\tBig Bears (Ana P)\t9\t4\t0\t.692\t1\n3\tBears\t8\t4\t1\t.654\t1.5\n";
+  const a = S.parseStandings(table, teams);
+  assert.deepEqual(a.rows.map((r) => [r.name, r.wins, r.losses, r.ties]), [["Aces", 10, 3, 0], ["Big Bears", 9, 4, 0], ["Bears", 8, 4, 1]]);
+  assert.deepEqual(a.missing, ["Dogs"]);
+  // ESPN's league page: "Team (10-3-0)".
+  const b = S.parseStandings("Aces 10-3-0  Bears 8-4-1  Big Bears 9-4-0  Dogs 2-11-0", teams);
+  assert.deepEqual(b.rows.map((r) => [r.name, r.wins, r.losses]), [["Aces", 10, 3], ["Bears", 8, 4], ["Big Bears", 9, 4], ["Dogs", 2, 11]]);
+});
+
+test("trade partners: sellers first, with where they stand", () => {
+  const { league, pool, schedules } = byeHole();
+  const open = {
+    ...league,
+    playoffTeams: 2,
+    standingsWeek: 13,
+    tradeDeadline: "2026-12-20T17:00:00.000Z",
+    teams: league.teams.map((t) => ({ ...t, ...({ a: { wins: 10, losses: 3 }, b: { wins: 9, losses: 4 }, c: { wins: 2, losses: 11 } })[t._id] })),
+  };
+  const r = L.analyzeMatchup({ league: open, pool, week: 14, mineId: "a", oppId: "b", schedules, now: new Date("2026-12-09T12:00:00Z") });
+  const add = r.improve.game.find((g) => g.kind === "add" && g.position === "TE");
+  assert.equal(add.trades[0].team, "Last Place");
+  assert.match(add.text, /reach out to Last Place \(3rd, 2-11, out of the playoffs: likely to sell\) for X TE2/);
+  assert.equal(r.standings.week, 13);
+  assert.equal(r.standings.stale, false);
+  assert.equal(r.standings.them.rank, 2);
+  assert.equal(L.analyzeMatchup({ league: { ...open, standingsWeek: 11 }, pool, week: 14, mineId: "a", oppId: "b", schedules }).standings.stale, true);
 });

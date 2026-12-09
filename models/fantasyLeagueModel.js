@@ -16,7 +16,13 @@ const playerSchema = new mongoose.Schema(
 const teamSchema = new mongoose.Schema({
   name: { type: String, trim: true, maxlength: 80, required: true },
   mine: { type: Boolean, default: false },
-  // Out of the playoff race (you mark it): more likely to trade away players they don't need.
+  // Standings, kept up to date by you (paste from ESPN or +W/+L).
+  wins: { type: Number, min: 0, max: 30, default: 0 },
+  losses: { type: Number, min: 0, max: 30, default: 0 },
+  ties: { type: Number, min: 0, max: 30, default: 0 },
+  // Playoff status you set ("in", "bubble", "out"); empty = worked out from the standings.
+  status: { type: String, enum: ["in", "bubble", "out", null], default: null },
+  // Older "out of the playoffs" mark (same as status "out").
   eliminated: { type: Boolean, default: false },
   players: { type: [playerSchema], default: [] },
 });
@@ -36,6 +42,7 @@ const leagueSchema = new mongoose.Schema(
     playoffTeams: { type: Number, min: 0, max: 16, default: 4 },
     playoffRounds: { type: [Number], default: [2, 2] }, // weeks in each playoff round
     tradeDeadline: { type: Date, default: null },
+    standingsWeek: { type: Number, min: 0, max: 18, default: null }, // standings are as of this week
     rules: { type: [String], default: [] },
     teams: { type: [teamSchema], default: [] },
     schedule: { type: [{ week: Number, teamId: String, _id: false }], default: [] }, // your opponent each week
