@@ -509,3 +509,46 @@ test("the week's moves add up: one drop per pickup, nobody starting this week dr
   assert.match(wp.text, /Keep Drew Stevens this week: he starts for you\. After the week he's the first to drop\./);
   assert.match(wp.text, /Trey McBride is back after his bye, so AJ Barner can go then\./);
 });
+
+const W = require("../utils/os/fantasyWaivers");
+
+test("waivers: worst record claims first; rivals ahead of you who need the same player; a backup with the same drop", () => {
+  const rows = S.standings({ playoffTeams: 3, teams: [
+    { _id: "me", name: "Mine", mine: true, wins: 10, losses: 3 },
+    { _id: "b", name: "Bears Fan", wins: 9, losses: 4 },
+    { _id: "c", name: "Cellar", wins: 2, losses: 11 },
+    { _id: "d", name: "Dogs", wins: 5, losses: 8 },
+  ] });
+  const order = W.waiverOrder(rows);
+  assert.deepEqual(order.map((r) => [r.name, r.priority]), [["Cellar", 1], ["Dogs", 2], ["Bears Fan", 3], ["Mine", 4]]);
+  const te = (name, points, extra = {}) => ({ slot: "TE", player: { name, position: "TE", proj: { points, ...extra } } });
+  const lineupsNow = {
+    c: { starters: [te("Cellar TE", 4)] }, // Barner (8) beats him by 2+: wants him, but they're out of the race
+    d: { starters: [te("Dogs TE", 0, { noGame: true })] }, // on bye: wants a TE
+    b: { starters: [te("Good TE", 12)] }, // doesn't need one
+    me: { starters: [] },
+  };
+  const needs = [{ position: "TE", missing: true, drop: { name: "WR5" }, options: [{ playerId: 1, name: "AJ Barner", points: 8 }, { playerId: 2, name: "Backup TE", points: 6.5 }, { playerId: 3, name: "Third TE", points: 6 }] }];
+  const plan = W.claimPlan({ needs, order, myId: "me", lineupsNow });
+  assert.equal(plan.myPriority, 4);
+  assert.deepEqual(plan.claims.map((c) => [c.order, c.add.name, c.chance, c.drop, c.backup]), [
+    [1, "AJ Barner", "contested", "WR5", false], // Dogs (2nd in line, TE on bye) wants him too
+    [2, "Backup TE", "contested", "WR5", true],
+    [3, "Third TE", "contested", "WR5", true],
+  ]);
+  assert.deepEqual(plan.claims[0].rivals.map((r) => r.team), ["Cellar", "Dogs"]);
+  assert.match(plan.text, /You're 4th of 4 in waiver order/);
+  assert.match(plan.text, /1\) AJ Barner \(TE\), drop WR5\. One team ahead of you needs him too \(Cellar, 1st in line, out of the race: he'd beat Cellar TE \(4\); Dogs, 2nd in line: Dogs TE is on bye\)\./);
+  // Nobody ahead needs one: one claim is enough.
+  const calm = W.claimPlan({ needs, order, myId: "me", lineupsNow: { ...lineupsNow, c: { starters: [te("X", 12)] }, d: { starters: [te("Y", 12)] } } });
+  assert.deepEqual(calm.claims.map((c) => [c.add.name, c.chance]), [["AJ Barner", "yours"]]);
+  // No records yet: ask for the standings.
+  const none = W.claimPlan({ needs, order: W.waiverOrder(S.standings({ playoffTeams: 4, teams: [{ _id: "me", name: "Mine" }, { _id: "b", name: "B" }] })), myId: "me", lineupsNow });
+  assert.equal(none.needsStandings, true);
+});
+
+test("the matchup report has the waiver plan for this week's pickups", () => {
+  const r = crowdedWeek();
+  assert.ok(r.waivers, "waivers in the report");
+  assert.equal(r.waivers.needsStandings, true, "this league has no records yet");
+});
