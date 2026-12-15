@@ -366,6 +366,28 @@ function ideas({ me, them, edges, moves, adds, trades, deadlinePassed, chance })
   return out;
 }
 
+/** A two-week round: what the final scores so far mean for the week (or weeks) still to play. */
+function roundIdeas(state, oppName = "them") {
+  if (!state) return [];
+  const out = [];
+  if (state.missing.length) out.push(`Week ${state.missing.join(" and ")} is over: enter its final score (from ESPN) on this page so the plan knows where you stand.`);
+  if (!state.finals.length) return out;
+  const f = state.finals.map((x) => `week ${x.week} ${x.mine.toFixed(1)} to ${x.theirs.toFixed(1)}`).join(", ");
+  const lead = state.lead;
+  const where = lead > 0 ? `you lead ${oppName} by ${lead.toFixed(1)}` : lead < 0 ? `you trail ${oppName} by ${Math.abs(lead).toFixed(1)}` : `you're tied with ${oppName}`;
+  if (!state.toPlay.length) {
+    out.push(`Round over (${f}): ${lead > 0 ? "you won it" : lead < 0 ? "you lost it" : "a tie"}.`);
+    return out;
+  }
+  const end = round(lead + state.projDiff);
+  const wk = `week ${state.toPlay.join(" and ")}`;
+  out.push(
+    `After ${f}, ${where}. ${wk[0].toUpperCase()}${wk.slice(1)} projects ${state.projDiff >= 0 ? `+${state.projDiff.toFixed(1)}` : state.projDiff.toFixed(1)} for you, so you'd ${end > 0 ? `win the round by about ${end.toFixed(1)}` : end < 0 ? `lose the round by about ${Math.abs(end).toFixed(1)}` : "finish about even"}.` +
+      (lead < 0 ? ` You need to outscore them by ${Math.abs(lead).toFixed(1)}+ in ${wk}.` : lead > 0 ? ` They need to outscore you by ${lead.toFixed(1)}+ in ${wk}.` : ""),
+  );
+  return out;
+}
+
 /**
  * Your roster for the rest of the season, in a GM's tiers (most protected
  * first: untouchables, core starters, protected depth, trade chips, the cut
@@ -864,13 +886,22 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
   });
   const meWeeks = multi ? byWeekOf(me) : null;
   const themWeeks = multi ? byWeekOf(them) : null;
-  const sum = (ws) => round(ws.reduce((a, x) => a + x.lineup.total, 0));
+  // A week of the round that's over and has its final score saved counts as that score, not a projection.
+  const finals = new Map(
+    multi
+      ? (league.schedule || [])
+          .filter((s) => weeks.includes(s.week) && String(s.teamId) === String(oppId) && num(s.myScore) !== null && num(s.theirScore) !== null)
+          .map((s) => [s.week, { mine: num(s.myScore), theirs: num(s.theirScore) }])
+      : [],
+  );
+  const weekTotal = (x, side) => (finals.has(x.week) ? finals.get(x.week)[side] : x.lineup.total);
+  const sum = (ws, side) => round(ws.reduce((a, x) => a + weekTotal(x, side), 0));
   const meNow = multi ? meWeeks.find((x) => x.week === cur) : { players: me.players, lineup: me.lineup };
   const themNow = multi ? themWeeks.find((x) => x.week === cur) : { players: them.players, lineup: them.lineup };
-  const meTotal = multi ? sum(meWeeks) : me.lineup.total;
-  const themTotal = multi ? sum(themWeeks) : them.lineup.total;
-  // The chance over the round: both weeks' starters add to the spread.
-  const roundLineup = (ws, total) => ({ starters: ws.flatMap((x) => x.lineup.starters), total });
+  const meTotal = multi ? sum(meWeeks, "mine") : me.lineup.total;
+  const themTotal = multi ? sum(themWeeks, "theirs") : them.lineup.total;
+  // The chance over the round: only the weeks still to play add to the spread (a final score is settled).
+  const roundLineup = (ws, total) => ({ starters: ws.filter((x) => !finals.has(x.week)).flatMap((x) => x.lineup.starters), total });
   const ranks = leagueRanks(lineups.filter((l) => l.players.length));
   const freeAgents = pool
     .filter((p) => !rostered.has(Number(p.id)) && POSITIONS.includes(p.position))
@@ -894,7 +925,20 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
   });
   // Trades: whenever the league still allows them (the playoffs too, until the deadline).
   const trades = !deadlinePassed ? tradeIdeas(me.teamId, lineups.filter((l) => l.players.length), ranks) : [];
-  const chance = multi ? winChance(roundLineup(meWeeks, meTotal), roundLineup(themWeeks, themTotal)) : winChance(me.lineup, them.lineup);
+  const settled = multi && weeks.every((w) => finals.has(w));
+  const chance = settled
+    ? meTotal > themTotal ? 100 : meTotal < themTotal ? 0 : 50
+    : multi ? winChance(roundLineup(meWeeks, meTotal), roundLineup(themWeeks, themTotal)) : winChance(me.lineup, them.lineup);
+  // Where the round stands: final scores so far, the lead they make, and weeks that are over without one.
+  const roundState = multi
+    ? (() => {
+        const done = weeks.filter((w) => finals.has(w)).map((w) => ({ week: w, ...finals.get(w) }));
+        const lead = round(done.reduce((a, x) => a + x.mine - x.theirs, 0));
+        const toPlay = weeks.filter((w) => !finals.has(w));
+        const projDiff = round(toPlay.reduce((a, w) => a + meWeeks.find((x) => x.week === w).lineup.total - themWeeks.find((x) => x.week === w).lineup.total, 0));
+        return { finals: done, lead, toPlay, projDiff, missing: weeks.filter((w) => w < cur && !finals.has(w)) };
+      })()
+    : null;
   const side = (l, now, total) => ({
     teamId: l.teamId,
     name: l.name,
@@ -916,7 +960,9 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
         return {
           week: w,
           current: w === cur,
-          played: w < cur,
+          played: w < cur || finals.has(w),
+          final: finals.get(w) || null,
+          needsScore: w < cur && !finals.has(w),
           mine: { total: a.lineup.total, starters: a.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })), flags: flags(a.lineup) },
           theirs: { total: b.lineup.total, starters: b.lineup.starters.map((s) => ({ slot: s.slot, player: brief(s.player) })) },
           moves: lineupMoves(a.players, league.slots),
@@ -974,7 +1020,8 @@ function analyzeMatchup({ league, pool, week, mineId, oppId, now = new Date(), s
     trades,
     tradeDeadline: deadline ? deadline.toISOString() : null,
     deadlinePassed,
-    ideas: ideas({ me: mine, them: theirs, edges, moves, adds: improve.adds, trades, deadlinePassed, chance }),
+    round: roundState,
+    ideas: [...roundIdeas(roundState, them.name), ...ideas({ me: mine, them: theirs, edges, moves, adds: improve.adds, trades, deadlinePassed, chance })],
     improve,
     league: lineups.map((l) => ({ teamId: l.teamId, name: l.name, mine: l.mine, total: l.lineup.total, players: l.players.length })).sort((a, b) => b.total - a.total),
     waivers,

@@ -569,3 +569,34 @@ test("standings: the same record is broken by points scored, and so is the waive
   assert.deepEqual(S.parseStandings(table, teams).rows.map((r) => [r.name, r.pointsFor]), [["Mia", 1523.4], ["Mo", 1480.2]]);
   assert.deepEqual(S.parseStandings("Mia 8-5-0 1,523.4 PF   Mo 8-5-0 1480.2", teams).rows.map((r) => r.pointsFor), [1523.4, 1480.2]);
 });
+
+test("two-week round: week 14's final score counts in place of its projection for week 15's plan", () => {
+  const { lg, pool } = league();
+  const at15 = L.analyzeMatchup({ league: lg, pool, week: 15, mineId: "a", oppId: "b" });
+  // No final saved yet: both weeks are projections, and the plan asks for week 14's score.
+  assert.equal(at15.byWeek[0].needsScore, true);
+  assert.match(at15.ideas[0], /Week 14 is over: enter its final score/);
+  const proj15 = at15.byWeek[1];
+
+  // Down 20 after week 14: totals use the final, the plan says what week 15 has to make up.
+  const behind = { ...lg, schedule: [{ week: 14, teamId: "b", myScore: 90, theirScore: 110 }, { week: 15, teamId: "b" }] };
+  const r = L.analyzeMatchup({ league: behind, pool, week: 15, mineId: "a", oppId: "b" });
+  assert.deepEqual(r.byWeek[0].final, { mine: 90, theirs: 110 });
+  assert.equal(r.byWeek[0].needsScore, false);
+  assert.equal(r.mine.total, Math.round((90 + proj15.mine.total) * 10) / 10);
+  assert.equal(r.theirs.total, Math.round((110 + proj15.theirs.total) * 10) / 10);
+  assert.equal(r.round.lead, -20);
+  assert.match(r.ideas[0], /you trail Them by 20\.0/);
+  assert.match(r.ideas[0], /outscore them by 20\.0\+ in week 15/);
+  assert.ok(r.chance < at15.chance, "a 20-point hole lowers the chance");
+
+  // A final saved against a different opponent doesn't count.
+  const other = { ...lg, schedule: [{ week: 14, teamId: "c", myScore: 150, theirScore: 50 }] };
+  assert.equal(L.analyzeMatchup({ league: other, pool, week: 15, mineId: "a", oppId: "b" }).byWeek[0].final, null);
+
+  // Both weeks final: the round is decided.
+  const done = { ...lg, schedule: [{ week: 14, teamId: "b", myScore: 120, theirScore: 100 }, { week: 15, teamId: "b", myScore: 95, theirScore: 105 }] };
+  const d = L.analyzeMatchup({ league: done, pool, week: 15, mineId: "a", oppId: "b" });
+  assert.equal(d.chance, 100);
+  assert.match(d.ideas[0], /Round over .*you won it/);
+});

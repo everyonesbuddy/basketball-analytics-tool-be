@@ -204,14 +204,54 @@ exports.removeTeam = async (req, res) => {
   return res.json({ success: true, league: league.toObject() });
 };
 
-/** Who you play in a week. */
+/** Your opponent for a week: the one saved for it, or for another week of the same playoff round. */
+function opponentFor(league, week) {
+  const own = (league.schedule || []).find((s) => s.week === week && s.teamId);
+  if (own) return own.teamId;
+  const { weeks } = L.matchupWeeks(league, week);
+  return (league.schedule || []).find((s) => weeks.includes(s.week) && s.teamId)?.teamId || "";
+}
+
+/** Who you play in a week. In a two-week playoff round it's the same team both weeks, so both are saved. */
 exports.setOpponent = async (req, res) => {
   const league = await load(req);
   if (!league) return fail(res, 404, "League not found");
   const week = int(req.body?.week, 1, 18);
   const teamId = String(req.body?.teamId || "");
   if (!week || !league.teams.id(teamId)) return fail(res, 400, "Pick a week and a team");
-  league.schedule = [...league.schedule.filter((s) => s.week !== week), { week, teamId }];
+  const { weeks } = L.matchupWeeks(league, week);
+  const keep = new Map((league.schedule || []).map((s) => [s.week, s]));
+  for (const w of weeks) {
+    const old = keep.get(w);
+    // A new opponent wipes a final score saved against someone else.
+    const same = old && old.teamId === teamId;
+    keep.set(w, { week: w, teamId, myScore: same ? old.myScore ?? null : null, theirScore: same ? old.theirScore ?? null : null });
+  }
+  league.schedule = [...keep.values()].sort((a, b) => a.week - b.week);
+  await league.save();
+  return res.json({ success: true, league: league.toObject() });
+};
+
+/**
+ * PUT /fantasy-leagues/:id/scores { week, mine, theirs } — a played week's final score (from ESPN).
+ * Both null clears it. The matchup report then counts it in place of that week's projection.
+ */
+exports.saveScore = async (req, res) => {
+  const league = await load(req);
+  if (!league) return fail(res, 404, "League not found");
+  const week = int(req.body?.week, 1, 18);
+  if (!week) return fail(res, 400, "Which week?");
+  const score = (v) => (v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 400 ? Math.round(Number(v) * 100) / 100 : NaN);
+  const mine = score(req.body?.mine);
+  const theirs = score(req.body?.theirs);
+  if (Number.isNaN(mine) || Number.isNaN(theirs)) return fail(res, 400, "Scores are points between 0 and 400");
+  if ((mine === null) !== (theirs === null)) return fail(res, 400, "Enter both scores (or clear both)");
+  const teamId = opponentFor(league, week);
+  if (!teamId) return fail(res, 400, "Pick who you played that week first");
+  league.schedule = [
+    ...(league.schedule || []).filter((s) => s.week !== week),
+    { week, teamId, myScore: mine, theirScore: theirs },
+  ].sort((a, b) => a.week - b.week);
   await league.save();
   return res.json({ success: true, league: league.toObject() });
 };
@@ -248,7 +288,7 @@ exports.matchup = async (req, res) => {
   const mine = (league.teams || []).find((t) => t.mine) || (req.query.mine && (league.teams || []).find((t) => String(t._id) === String(req.query.mine)));
   if (!mine) return fail(res, 400, "Mark which team is yours first");
   const week = int(req.query.week, 1, 18) || (await currentWeek()) || 1;
-  const oppId = String(req.query.opp || (league.schedule || []).find((s) => s.week === week)?.teamId || "");
+  const oppId = String(req.query.opp || opponentFor(league, week));
   if (!oppId || oppId === String(mine._id)) return fail(res, 400, "Pick who you're playing this week");
   const { players: pool, schedules } = await poolFor(league);
   const report = L.analyzeMatchup({ league, pool, week, mineId: mine._id, oppId, schedules });
