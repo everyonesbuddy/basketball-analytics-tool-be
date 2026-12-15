@@ -186,9 +186,18 @@ function lineupMoves(players, slots) {
   const bestSlot = new Map(best.starters.filter((s) => s.player).map((s) => [s.player.playerId, s.slot]));
   const shifted = set.starters.filter((p) => bestSlot.has(p.playerId) && bestSlot.get(p.playerId) !== p.slot);
   const leftOut = sit.filter((si) => !outUsed.has(si.playerId));
+  // Starting slots with nobody saved in them (e.g. a starter was dropped or moved to the bench here).
+  const empty = [];
+  for (const slot of STARTING) for (let i = set.starters.filter((p) => p.slot === slot).length; i < (num(slots?.[slot]) || 0); i += 1) empty.push(slot);
   for (const st of start) {
     if (inUsed.has(st.playerId)) continue;
     const si = leftOut.shift() || null;
+    if (!si) {
+      const i = empty.findIndex((s) => eligible(s).includes(st.position));
+      const slot = i >= 0 ? empty.splice(i, 1)[0] : null;
+      matched.push([st, null, null, slot]);
+      continue;
+    }
     // Everyone who changes slots to make room (a FLEX shuffle can move two).
     const via = si && shifted.length ? shifted.map((x) => ({ name: x.name, from: x.slot, to: bestSlot.get(x.playerId) })) : null;
     matched.push([st, si, via, bestSlot.get(st.playerId)]);
@@ -196,7 +205,7 @@ function lineupMoves(players, slots) {
   const moves = matched
     .map(([p, out, via, at]) => {
       const why = out?.proj?.out ? `${out.name} is ${out.proj.injuryLabel || "out"}` : out?.proj?.noGame ? `${out.name} is on bye` : null;
-      return { start: brief(p), sit: out ? brief(out) : null, gain: round((p.proj?.points || 0) - (out?.proj?.points || 0)), why, ...(via ? { via, at } : {}) };
+      return { start: brief(p), sit: out ? brief(out) : null, gain: round((p.proj?.points || 0) - (out?.proj?.points || 0)), why, ...(via ? { via, at } : !out && at ? { at } : {}) };
     })
     .sort((a, b) => b.gain - a.gain);
   return { moves, gain: round(best.total - set.total), best: best.total, current: set.total };
@@ -333,7 +342,10 @@ function flags(lineup) {
 /** One lineup swap in words: why the starter sits, and what the replacement is projected for. */
 function swapText(m) {
   const start = `${m.start.name} (${m.start.points ?? 0})`;
-  if (!m.sit) return `Start ${start} in your open slot.`;
+  if (!m.sit) {
+    const where = m.at ? `Your ${posName(m.at)} slot is empty` : "A starting slot is empty";
+    return `${where} on the roster saved here (${m.start.name} is on its bench): start ${start}${m.at ? ` at ${posName(m.at)}` : ""}. If he already starts on ESPN, fix it in Rosters.`;
+  }
   if (m.via) {
     const reason = m.sit.noGame ? "is on bye (0)" : m.sit.injury && (m.sit.points || 0) === 0 ? `is ${m.sit.injury} (0)` : `(${m.sit.points ?? 0}) sits`;
     return `${m.sit.name} ${reason}: move ${m.via.map((v) => `${v.name} from ${posName(v.from)} to ${posName(v.to)}`).join(" and ")}, and start ${start} at ${posName(m.at)}.`;
