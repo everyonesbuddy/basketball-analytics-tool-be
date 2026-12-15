@@ -46,7 +46,12 @@ const leagueSchema = new mongoose.Schema(
     standingsWeek: { type: Number, min: 0, max: 18, default: null }, // standings are as of this week
     rules: { type: [String], default: [] },
     teams: { type: [teamSchema], default: [] },
-    schedule: { type: [{ week: Number, teamId: String, _id: false }], default: [] }, // your opponent each week
+    // Your opponent each week, and once a week is played, its final score (yours and theirs) from ESPN.
+    // In a two-week playoff round the first week's final counts toward the round.
+    schedule: {
+      type: [{ week: Number, teamId: String, myScore: { type: Number, default: null }, theirScore: { type: Number, default: null }, _id: false }],
+      default: [],
+    },
   },
   { timestamps: true },
 );

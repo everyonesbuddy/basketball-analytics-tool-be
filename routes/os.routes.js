@@ -139,6 +139,7 @@ router.post("/fantasy-leagues/:id/teams", asyncHandler(fl.addTeam));
 router.patch("/fantasy-leagues/:id/teams/:teamId", asyncHandler(fl.updateTeam));
 router.delete("/fantasy-leagues/:id/teams/:teamId", asyncHandler(fl.removeTeam));
 router.put("/fantasy-leagues/:id/schedule", asyncHandler(fl.setOpponent));
+router.put("/fantasy-leagues/:id/scores", asyncHandler(fl.saveScore));
 router.put("/fantasy-leagues/:id/standings", asyncHandler(fl.saveStandings));
 router.post("/fantasy-leagues/:id/standings/read", asyncHandler(fl.readStandings));
 router.get("/fantasy-leagues/:id/players", asyncHandler(fl.players));
