@@ -3,7 +3,7 @@
  * to test: which schedule today follows, which block is now, what's next,
  * each goal's window, and what to do when a window ends.
  */
-const { CATEGORIES, SCHEDULES, MODES, PACING, PERMUTATIONS, FRAMEWORK, QUOTES } = require("../../config/os/framework");
+const { CATEGORIES, SCHEDULES, MODES, QUOTES } = require("../../config/os/framework");
 
 const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_TZ = "America/New_York";
@@ -100,56 +100,6 @@ function cleanObstacle(o = {}) {
 
 const structureOf = (o = {}) => o.structure || (o.kind === "tiered" ? "multiple" : o.kind === "single" && (o.form || o.nature) ? "single" : null);
 
-/** The obstacle in the framework's naming: "Single obstacle (articulated body form) AND Animate obstacle (mixed situation)". */
-function obstacleLabel(o = {}) {
-  const structure = structureOf(o);
-  const forms = Object.fromEntries(FRAMEWORK.obstacles.single.forms.map((f) => [f.key, f.name.toLowerCase()]));
-  const arr = { series: "concurrent arrangement, in series", distributed: "concurrent arrangement, distributed", "recurring-time": "recurring arrangement, across time", "recurring-place": "recurring arrangement, across place", "recurring-both": "recurring arrangement, across time and place" };
-  const one =
-    structure === "single" ? `Single obstacle${o.form ? ` (${forms[o.form]} form)` : ""}` : structure === "multiple" ? `Multiple obstacles${o.arrangement ? ` (${arr[o.arrangement]})` : ""}` : null;
-  const plural = structure === "multiple" ? "obstacles" : "obstacle";
-  const two = o.nature === "animate" ? `Animate ${plural}${o.situation ? ` (${o.situation} situation)` : ""}` : o.nature === "inanimate" ? `Inanimate ${plural}` : null;
-  if (!one && !two) return null;
-  return [one, two].filter(Boolean).join(" AND ");
-}
-
-/** Prerequisite (in series, or a missing tool) or incremental (distributed or recurring) sub-goals. */
-function subGoalFor(o = {}) {
-  if (o.hasTool === false) return { kind: "prerequisite", text: "Missing tool: getting it is the first prerequisite sub-goal." };
-  if (structureOf(o) !== "multiple") return null;
-  if (o.arrangement === "series") return { kind: "prerequisite", text: "Each obstacle cleared is a prerequisite sub-goal for the next." };
-  if (o.arrangement) return { kind: "incremental", text: "Each obstacle cleared is an incremental sub-goal: partial progress toward the goal." };
-  return null;
-}
-
-/** Which causal rule fits the obstacle, and its best permutations (4E). */
-function ruleFor(o = {}) {
-  const structure = structureOf(o);
-  const key =
-    structure === "multiple"
-      ? o.arrangement === "series"
-        ? "multiple-series"
-        : o.arrangement === "distributed"
-          ? "multiple-distributed"
-          : o.arrangement && o.nature
-            ? `multiple-recurring-${o.nature}`
-            : null
-      : structure === "single" && o.nature === "inanimate"
-        ? o.form === "rigid"
-          ? "single-rigid-inanimate"
-          : o.form
-            ? "single-articulated-inanimate"
-            : null
-        : structure === "single" && o.nature === "animate" && o.situation
-          ? o.form === "network"
-            ? o.situation === "zero-sum"
-              ? "single-network-zero-sum"
-              : "single-network-cooperative"
-            : `single-animate-${o.situation}`
-          : null;
-  return key ? FRAMEWORK.rules.find((r) => r.key === key) || null : null;
-}
-
 /** The pacing boundary: set by hand, else from the time to result. */
 function pacingKey(o = {}) {
   if (o.pacing) return o.pacing;
@@ -157,43 +107,28 @@ function pacingKey(o = {}) {
 }
 
 /**
- * How to run a goal's blocks, from its obstacle: the classification, sub-goal
- * type, pacing boundary, and the causal rule with its best permutations.
- * Unclassified parts are left out, and the overall best path (permutation 4)
- * is the fallback.
+ * Today's reminder for a goal: how many obstacles to go after in its block,
+ * from single or multiple and the time to result. Null until those are set.
  */
-function adviceFor(goal) {
-  if (!goal) return null;
-  const o = goal.obstacle || {};
-  const rule = ruleFor(o);
+function reminderFor(goal) {
+  const o = goal?.obstacle || {};
   const pk = pacingKey(o);
-  const best = rule ? rule.best : [4];
-  const perm = (n) => PERMUTATIONS.find((p) => p.n === n);
-  return {
-    label: obstacleLabel(o),
-    subGoal: subGoalFor(o),
-    pacing: pk ? { key: pk, ...PACING[pk] } : null,
-    rule: rule ? { key: rule.key, title: rule.title, core: rule.core, tip: rule.tip } : null,
-    permutations: best.map((n) => ({ n, name: perm(n).name, tag: perm(n).tag, profile: perm(n).profile })),
-    chosen: o.permutation ? { n: o.permutation, name: perm(o.permutation).name } : null,
-    timing: o.nature === "animate" ? "Animate: an unpredictable start time raises the chance of success." : null,
-    classified: Boolean(rule && pk),
-  };
+  if (!pk) return null;
+  const multiple = structureOf(o) === "multiple";
+  if (pk === "b1") return "Go after as many obstacles as you can, one after another. Count them.";
+  if (pk === "b4") return "Take them one after another, live, until the clock runs out.";
+  if (pk === "b2") {
+    if (multiple && o.arrangement === "series") return "Go after 1 obstacle, the next one in line. Stay on it until it clears (1 to 2 weeks).";
+    if (multiple) return "Go after 1 obstacle. Lock onto it until it clears (1 to 2 weeks), then the next.";
+    return "Go after 1 obstacle, the same one, until it clears (1 to 2 weeks).";
+  }
+  return "Go after 1 obstacle. Keep steady pressure on it; showing up is today's win.";
 }
 
-/**
- * The goal's pacing boundary as its "mode", with today's expectation as the
- * reason. A missing tool comes first: the block goes to getting it.
- */
+/** The goal's pacing boundary as its "mode", with today's reminder as the reason. */
 function modeFor(goal) {
   if (!goal) return null;
-  const o = goal.obstacle || {};
-  const pk = pacingKey(o);
-  const multiple = structureOf(o) === "multiple";
-  const pct = multiple ? ` ${round(goal.percent || 0)}% so far.` : "";
-  if (o.hasTool === false) return { mode: pk, reason: `Missing tool: today's block goes to getting it (a prerequisite sub-goal).${pct}` };
-  if (pk) return { mode: pk, reason: `${PACING[pk].expectation}${pct}` };
-  return { mode: null, reason: multiple ? `Chip away: each obstacle cleared adds progress.${pct}` : "Work on it. At the end of the block, tap how it went." };
+  return { mode: pacingKey(goal.obstacle || {}), reason: reminderFor(goal) || "Move it forward." };
 }
 
 /** Where a goal stands in its window, and what the framework says to do at the end. */
@@ -296,7 +231,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
   for (const c of CATEGORIES) {
     const g = active.get(c.key);
     if (!g) continue;
-    perGoal.set(c.key, { goal: g, ...modeFor(g), advice: adviceFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
+    perGoal.set(c.key, { goal: g, ...modeFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
   }
 
   const firstStartOf = (cat) => schedule.blocks.find((x) => x.goal === cat)?.start;
@@ -353,7 +288,6 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
         mode: info?.mode || null,
         modeName: info ? (info.mode ? MODES[info.mode].name : null) : null,
         reason: info?.reason || null,
-        advice: info?.advice || null,
         window: info?.window || null,
         loggedToday: info?.loggedToday || false,
         outcomeToday: info?.outcomeToday || null,
@@ -390,7 +324,6 @@ function buildReview({ goals = [], logs = [], date }) {
         mode: m.mode,
         modeName: m.mode ? MODES[m.mode].name : null,
         reason: m.reason,
-        advice: adviceFor(g),
         // Check-ins this week: days you moved it forward, and whether you cleared it.
         sessions: week.length,
         daysWorked: new Set(week.map((l) => l.date)).size,
@@ -400,4 +333,4 @@ function buildReview({ goals = [], logs = [], date }) {
     });
 }
 
-module.exports = { cleanObstacle, obstacleLabel, subGoalFor, ruleFor, pacingKey, adviceFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
+module.exports = { cleanObstacle, pacingKey, reminderFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
