@@ -65,6 +65,16 @@ const round = (n) => Math.round(n * 10) / 10;
 
 const byTime = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
 
+/** Which weekdays a category has a block: "Every weekday", "Mon, Wed, Fri" or "Tue, Thu". */
+function daysFor(category) {
+  const v1 = SCHEDULES.v1.blocks.some((b) => b.goal === category);
+  const v2 = SCHEDULES.v2.blocks.some((b) => b.goal === category);
+  if (v1 && v2) return "Every weekday";
+  if (v1) return "Mon, Wed, Fri";
+  if (v2) return "Tue, Thu";
+  return "Not scheduled";
+}
+
 /** Kept for the response shape: no modes now, the execution reminder is the same for every block. */
 function modeFor(goal) {
   if (!goal) return null;
@@ -224,6 +234,9 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
       return {
         category: c.key,
         categoryName: c.name,
+        // Goals alternate: only the categories with a block on today's schedule are on today.
+        scheduledToday: schedule.blocks.some((b) => b.goal === c.key),
+        days: daysFor(c.key),
         goal: info?.goal || null,
         mode: info?.mode || null,
         modeName: null,
@@ -273,4 +286,4 @@ function buildReview({ goals = [], logs = [], date }) {
     });
 }
 
-module.exports = { upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
+module.exports = { daysFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
