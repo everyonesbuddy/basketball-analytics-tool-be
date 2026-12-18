@@ -9,7 +9,7 @@ const Goal = require("../models/goalModel");
 const GoalLog = require("../models/goalLogModel");
 const Review = require("../models/reviewModel");
 const { signToken } = require("../middleware/auth");
-const { CATEGORIES, SCHEDULES, PACING, PERMUTATIONS, MODES, FRAMEWORK, QUOTES } = require("../config/os/framework");
+const { CATEGORIES, SCHEDULES, MODES, FRAMEWORK, QUOTES } = require("../config/os/framework");
 const plan = require("../utils/os/plan");
 
 const fail = (res, status, message) => res.status(status).json({ success: false, error: { message } });
@@ -59,7 +59,7 @@ exports.changePassword = async (req, res) => {
 
 // ── The framework (static) ──────────────────────────────────────────────
 
-exports.framework = (req, res) => res.json({ success: true, categories: CATEGORIES, schedules: SCHEDULES, pacing: PACING, permutations: PERMUTATIONS, modes: MODES, framework: FRAMEWORK, quotes: QUOTES });
+exports.framework = (req, res) => res.json({ success: true, categories: CATEGORIES, schedules: SCHEDULES, modes: MODES, framework: FRAMEWORK, quotes: QUOTES });
 
 // ── Today ───────────────────────────────────────────────────────────────
 
@@ -107,7 +107,15 @@ function goalFields(body, { partial = false } = {}) {
   set("outcome", body.outcome === undefined ? undefined : str(body.outcome, 1000));
   set("notes", body.notes === undefined ? undefined : str(body.notes, 4000));
   if (body.percent !== undefined) set("percent", Math.max(0, Math.min(100, Number(body.percent) || 0)));
-  if (body.obstacle) set("obstacle", plan.cleanObstacle(body.obstacle));
+  if (body.obstacle) {
+    const kind = body.obstacle.kind === "tiered" ? "tiered" : "single";
+    set("obstacle", {
+      text: str(body.obstacle.text, 1000),
+      kind,
+      bounded: kind === "tiered" && typeof body.obstacle.bounded === "boolean" ? body.obstacle.bounded : null,
+      parallel: kind === "tiered" && typeof body.obstacle.parallel === "boolean" ? body.obstacle.parallel : null,
+    });
+  }
   if (body.windowStart !== undefined && DATE.test(body.windowStart)) set("windowStart", body.windowStart);
   if (body.windowEnd !== undefined && DATE.test(body.windowEnd)) set("windowEnd", body.windowEnd);
   return out;
@@ -253,7 +261,7 @@ exports.saveReview = async (req, res) => {
   const entries = (Array.isArray(req.body?.entries) ? req.body.entries : [])
     .filter((e) => isId(e.goal))
     .slice(0, 12)
-    .map((e) => ({ goal: e.goal, mode: ["m1", "m2single", "m2tiered", "b1", "b2", "b3", "b4"].includes(e.mode) ? e.mode : undefined }));
+    .map((e) => ({ goal: e.goal, mode: ["m1", "m2single", "m2tiered"].includes(e.mode) ? e.mode : undefined }));
   const review = await Review.findOneAndUpdate(
     { owner: req.user.id, week },
     { $set: { entries, notes: str(req.body?.notes, 4000) } },

@@ -14,23 +14,9 @@ const goalSchema = new mongoose.Schema(
     windowEnd: { type: String, required: true, match: DATE },
     obstacle: {
       text: { type: String, trim: true, maxlength: 1000, default: "" },
-      // Older field: "tiered" means multiple obstacles, tracked as a % (kept in step with `structure`).
       kind: { type: String, enum: ["single", "tiered"], default: "single" },
-      bounded: { type: Boolean, default: null },
-      parallel: { type: Boolean, default: null },
-      // Classification one: single (one coupled system, by form) or multiple (uncoupled, by arrangement).
-      structure: { type: String, enum: ["single", "multiple", null], default: null },
-      form: { type: String, enum: ["rigid", "articulated", "network", null], default: null },
-      arrangement: { type: String, enum: ["series", "distributed", "recurring-time", "recurring-place", "recurring-both", null], default: null },
-      // Classification two: animate (with its goal relationship) or inanimate.
-      nature: { type: String, enum: ["animate", "inanimate", null], default: null },
-      situation: { type: String, enum: ["zero-sum", "non-zero-sum", "mixed", null], default: null },
-      internal: { type: Boolean, default: false }, // the obstacle is yourself
-      hasTool: { type: Boolean, default: null }, // tool check; false makes getting it the first prerequisite sub-goal
-      // Time to result per the longest causation option per obstacle, and the pacing boundary it gives.
-      timeToResult: { type: String, enum: ["short", "medium", "long", "live", null], default: null },
-      pacing: { type: String, enum: ["b1", "b2", "b3", "b4", null], default: null }, // set by hand; otherwise from timeToResult
-      permutation: { type: Number, min: 1, max: 5, default: null }, // the causation permutation you chose
+      bounded: { type: Boolean, default: null }, // tiered only: a finite number of instances
+      parallel: { type: Boolean, default: null }, // tiered only: several instances at once
     },
     percent: { type: Number, min: 0, max: 100, default: 0 }, // 100 once cleared for the period
     notes: { type: String, trim: true, maxlength: 4000, default: "" },

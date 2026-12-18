@@ -38,18 +38,8 @@ test("windows: each category's length, month ends clamp", () => {
   assert.equal(CATEGORIES.length, 6);
 });
 
-test("daily reminder: how many obstacles to go after, from single or multiple and the time to result", () => {
-  const r = (o) => plan.modeFor(goal({ obstacle: plan.cleanObstacle(o) }));
-  assert.deepEqual(r({}), { mode: null, reason: "Move it forward." });
-  assert.equal(r({ structure: "multiple", timeToResult: "short" }).mode, "b1");
-  assert.match(r({ structure: "multiple", timeToResult: "short" }).reason, /as many obstacles as you can/);
-  assert.match(r({ structure: "single", timeToResult: "medium" }).reason, /^Go after 1 obstacle, the same one/);
-  assert.match(r({ structure: "multiple", arrangement: "series", timeToResult: "medium" }).reason, /next one in line/);
-  assert.match(r({ structure: "multiple", arrangement: "distributed", timeToResult: "medium" }).reason, /Lock onto it/);
-  assert.match(r({ structure: "single", timeToResult: "long" }).reason, /steady pressure/);
-  assert.match(r({ structure: "multiple", timeToResult: "live" }).reason, /live, until the clock/);
-  assert.equal(plan.cleanObstacle({ structure: "single", arrangement: "series" }).arrangement, null, "arrangement only for multiple");
-  assert.equal(plan.cleanObstacle({ structure: "multiple" }).kind, "tiered", "multiple keeps the % tracking");
+test("no modes: every goal block gets the same execution reminder in the app", () => {
+  assert.deepEqual(plan.modeFor(goal()), { mode: null, reason: null });
   assert.equal(plan.modeFor(null), null);
 });
 

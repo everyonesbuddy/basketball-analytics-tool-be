@@ -79,7 +79,7 @@ function dueNotifications({ today, minutes, raw = {}, dinner = null, settings = 
   for (const b of today.blocks) {
     if (!b.category || !b.goalId) continue;
     if (s.blocks && justNow(minutes, b.start, window) && !b.loggedToday) {
-      add({ key: `block:${date}:${b.start}`, kind: "blocks", title: `Now: ${b.category} · ${b.goalTitle}`, body: `Until ${clock(b.end)}. ${b.reason || "Move it forward."}`, tag: `block-${b.start}` });
+      add({ key: `block:${date}:${b.start}`, kind: "blocks", title: `Now: ${b.category} · ${b.goalTitle}`, body: `Until ${clock(b.end)}. Move it forward.`, tag: `block-${b.start}` });
     }
     if (s.checkin && justNow(minutes, b.end === "24:00" ? "23:59" : b.end, window) && !b.loggedToday) {
       add({
