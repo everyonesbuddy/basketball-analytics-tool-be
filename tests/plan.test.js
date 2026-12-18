@@ -38,12 +38,8 @@ test("windows: each category's length, month ends clamp", () => {
   assert.equal(CATEGORIES.length, 6);
 });
 
-test("mode is a hint from the goal: chip-away goals are Mode 2 in %, others Mode 2 clear it", () => {
-  assert.equal(plan.modeFor(goal()).mode, "m2single");
-  assert.match(plan.modeFor(goal()).reason, /Work on it/);
-  const tiered = plan.modeFor(goal({ obstacle: { kind: "tiered" }, percent: 20 }));
-  assert.equal(tiered.mode, "m2tiered");
-  assert.match(tiered.reason, /20% so far/);
+test("no modes: every goal block gets the same execution reminder in the app", () => {
+  assert.deepEqual(plan.modeFor(goal()), { mode: null, reason: null });
   assert.equal(plan.modeFor(null), null);
 });
 

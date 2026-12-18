@@ -65,64 +65,29 @@ const SCHEDULES = {
     name: "Sunday",
     blocks: [
       { start: "06:30", end: "14:00", label: "Free time" },
-      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true, note: "Goal block consistency, pacing and ceiling check, windows ending this week" },
+      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true, note: "Goal block consistency, progress check, windows ending this week" },
       { start: "14:30", end: "24:00", label: "Free time" },
     ],
   },
 };
 
-const MODES = {
-  m1: {
-    name: "Mode 1",
-    short: "Get the tool",
-    what: "The goal is locked: a tool or prerequisite is missing. Work the prerequisite sub-goal to acquire it.",
-  },
-  m2single: {
-    name: "Mode 2-Single",
-    short: "Clear it outright",
-    what: "You have the tool and one obstacle blocks the goal. Attack it directly to clear it (or a milestone) in one focused effort.",
-  },
-  m2tiered: {
-    name: "Mode 2-Tiered",
-    short: "Earn a % today",
-    what: "You have the tool and the obstacle recurs in capped instances. Attack today's instance; a % gain is a real win, not a shortfall.",
-  },
+const FRAMEWORK = {
+  intro: "Goals, a window to finish each one in, and a daily schedule with a block for each. In every block, apply your cause to the obstacle in front of you.",
+  dailyWin: "You control applying the cause, not when the obstacle gives way. A good day is showing up to your goal blocks and executing.",
+  windowEnd: [
+    { when: "Completed early", then: "Expand the scope for depth or polish, pull in bonus sub-goals, or start the next goal early." },
+    { when: "Completed on time", then: "Set the next goal in that category." },
+    { when: "Not completed", then: "Roll it over one full window. If steady work stalled, upgrade the tool or switch your approach instead of repeating it." },
+  ],
+  weeklyReview: [
+    "Goal blocks: how consistent were you across all six categories?",
+    "Progress check: anything that went past its expected time without progress? Upgrade the tool or switch the approach for Monday.",
+    "Windows: any ending this week? Set the next goals.",
+  ],
 };
 
-const FRAMEWORK = {
-  intro:
-    "Life is shaped by goals, obstacles and solutions. Every goal has an obstacle. Every obstacle has a principle of causation.",
-  terms: [
-    { term: "Goal", text: "A defined want or need: something I am trying to achieve." },
-    { term: "Obstacle", text: "Something that possesses, controls or stands in the way of what I want. Animate obstacles are living beings; inanimate ones are external (tools, money, access, environment) or internal (discipline, clarity, confidence, energy)." },
-    { term: "Principle of causation", text: "A solution is an agent using resources to apply a stimulus to an obstacle, producing the response that progresses the goal. With animate obstacles the stimulus is reward or punishment, depending on context." },
-    { term: "Resources", text: "Every cause needs prerequisites. Missing prerequisites lock the goal; a locked goal creates a sub-goal to acquire them, then the original goal resumes." },
-  ],
-  goalStandard: ["Complete, specific outcome (not vague or ongoing)", "Scoped to fit the category's window", "Prerequisite tools can be identified", "Actionable through Mode 1, Mode 2-Single or Mode 2-Tiered"],
-  classify: [
-    "Single or tiered? Single: one focused action can clear it. Tiered: it recurs as separate capped instances, earning % toward 100%.",
-    "If tiered, bounded or unbounded? Bounded means a finite number of instances (risk: running out before 100%).",
-    "If tiered, sequential or parallel? Can several instances be pursued at once, for example with a team?",
-    "Tool check: do I have the tool to attack this obstacle at all?",
-  ],
-  windowEnd: [
-    { when: "Completed early", then: "Expand scope to fill the remaining time, or pull in a related tiered obstacle." },
-    { when: "Completed at the window's end", then: "Set the next goal and classify its obstacle before scheduling." },
-    { when: "Not completed", then: "Roll over one full window. If the tool hit a ceiling, the rollover starts in Mode 1." },
-  ],
-  focus:
-    "Work as long as focus holds: 25, 45 or 90 minutes. When it dips, take 5 to 10 minutes: stretch, walk, breathe, no screens. Return and repeat until the block ends.",
-  principles: [
-    "Mode awareness: know which track you're on today, and why.",
-    "Prerequisite honesty: be realistic about what tool is missing and how long it takes.",
-    "Tiered honesty: a day's % gain is real progress.",
-    "Ceiling vigilance: flat % gains mean the tool stopped working, not that you should push harder the same way.",
-    "Windows are rhythm, not artificial deadlines.",
-    "One goal per category, six at most.",
-    "Completed goals produce tools for future goals.",
-    "Only deviate from the schedule for emergencies, then get back on it.",
-  ],
-};
+// No modes any more: how to execute is a reminder, and the call is yours.
+const MODES = {};
 
 const QUOTES = [
   "What would the best performers in this field do to achieve my current goal? Do that, because it increases your chances. Anything else reduces them.",

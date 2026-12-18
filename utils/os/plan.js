@@ -3,7 +3,7 @@
  * to test: which schedule today follows, which block is now, what's next,
  * each goal's window, and what to do when a window ends.
  */
-const { CATEGORIES, SCHEDULES, MODES, QUOTES } = require("../../config/os/framework");
+const { CATEGORIES, SCHEDULES, QUOTES } = require("../../config/os/framework");
 
 const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_TZ = "America/New_York";
@@ -65,18 +65,10 @@ const round = (n) => Math.round(n * 10) / 10;
 
 const byTime = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
 
-/**
- * The framework's mode for a goal, as a hint for how to attack it today: a
- * goal you chip away at (tiered) is Mode 2 in %; otherwise Mode 2, clear it.
- * Where you actually are on a given day is your call (see the reminders).
- */
+/** Kept for the response shape: no modes now, the execution reminder is the same for every block. */
 function modeFor(goal) {
   if (!goal) return null;
-  const tiered = goal.obstacle?.kind === "tiered";
-  return {
-    mode: tiered ? "m2tiered" : "m2single",
-    reason: tiered ? `Chip away: clear a % of it today. ${round(goal.percent || 0)}% so far.` : "Work on it. At the end of the block, tap how it went.",
-  };
+  return { mode: null, reason: null };
 }
 
 /** Where a goal stands in its window, and what the framework says to do at the end. */
@@ -85,9 +77,9 @@ function windowStatus(goal, today) {
   const left = daysBetween(today, goal.windowEnd);
   const done = goal.status === "completed" || (goal.percent || 0) >= 100;
   let next = null;
-  if (done && left > 0) next = { scenario: "early", text: "Done early: expand the scope to fill the window, or pull in a related tiered obstacle." };
-  else if (left < 0 && done) next = { scenario: "on-time", text: "Window over and goal done: set the next goal and classify its obstacle." };
-  else if (left < 0) next = { scenario: "rollover", text: "Window over and not done: roll it over one full window." };
+  if (done && left > 0) next = { scenario: "early", text: "Done early: expand the scope for depth or polish, pull in bonus sub-goals, or start the next goal early." };
+  else if (left < 0 && done) next = { scenario: "on-time", text: "Window over and goal done: set the next goal in this category." };
+  else if (left < 0) next = { scenario: "rollover", text: "Window over and not done: roll it over one full window. If steady work stalled, upgrade the tool or switch your approach." };
   return { totalDays: total, daysLeft: Math.max(left, 0), ended: left < 0, done, next };
 }
 
@@ -193,7 +185,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
       goalId: info ? String(info.goal._id) : null,
       goalTitle: info?.goal.title || null,
       mode: info?.mode || null,
-      modeName: info ? (info.mode ? MODES[info.mode].name : null) : null,
+      modeName: null,
       reason: info?.reason || (b.goal ? "No active goal in this category yet." : null),
       tiered: info?.goal.obstacle?.kind === "tiered",
       loggedToday: info ? loggedBlock(info.goal, b.start, firstStartOf(b.goal)) : false,
@@ -234,7 +226,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
         categoryName: c.name,
         goal: info?.goal || null,
         mode: info?.mode || null,
-        modeName: info ? (info.mode ? MODES[info.mode].name : null) : null,
+        modeName: null,
         reason: info?.reason || null,
         window: info?.window || null,
         loggedToday: info?.loggedToday || false,
@@ -270,7 +262,7 @@ function buildReview({ goals = [], logs = [], date }) {
         category: g.category,
         title: g.title,
         mode: m.mode,
-        modeName: m.mode ? MODES[m.mode].name : null,
+        modeName: null,
         reason: m.reason,
         // Check-ins this week: days you moved it forward, and whether you cleared it.
         sessions: week.length,
