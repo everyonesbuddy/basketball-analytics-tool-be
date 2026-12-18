@@ -21,7 +21,6 @@ const goalSchema = new mongoose.Schema(
       structure: { type: String, enum: ["single", "multiple", null], default: null },
       nature: { type: String, enum: ["animate", "inanimate", null], default: null },
       timeToResult: { type: String, enum: ["short", "medium", "long", "live", null], default: null },
-      hasTool: { type: Boolean, default: null },
     },
     percent: { type: Number, min: 0, max: 100, default: 0 }, // 100 once cleared for the period
     notes: { type: String, trim: true, maxlength: 4000, default: "" },

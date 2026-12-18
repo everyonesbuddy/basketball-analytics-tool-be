@@ -120,7 +120,6 @@ function goalFields(body, { partial = false } = {}) {
       structure,
       nature: one(o.nature, ["animate", "inanimate"]),
       timeToResult: one(o.timeToResult, ["short", "medium", "long", "live"]),
-      hasTool: typeof o.hasTool === "boolean" ? o.hasTool : null,
     });
   }
   if (body.windowStart !== undefined && DATE.test(body.windowStart)) set("windowStart", body.windowStart);
