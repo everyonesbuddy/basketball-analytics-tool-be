@@ -85,7 +85,6 @@ const POINTERS = {
     long: { tag: "Heavy obstacle (1 to 6 months)", line: "Heavy obstacle: apply steady pressure; showing up to this block is the win." },
     live: { tag: "Live clock", line: "Live clock: take obstacles one after another in real time until the buzzer." },
   },
-  tool: "Missing tool: this block goes to getting it first.",
   stalled: "Tool ceiling alert: stop repeating the same stimulus. Upgrade your tool, switch to a setup and primary strike (different stimuli, one after another), or vary your start time.",
 };
 
@@ -108,7 +107,6 @@ const FRAMEWORK = {
     { name: "Moderate", when: "1 to 2 weeks per obstacle", text: "Stay locked on 1 single obstacle across consecutive blocks until it clears." },
     { name: "Long", when: "1 to 6 months per obstacle", text: "One heavy obstacle: keep steady continuous or repeated stimuli; showing up is the win." },
     { name: "Live event", when: "A fixed real-time clock", text: "Take recurring obstacles one after another in real time until the clock runs out." },
-    { name: "Missing a tool", when: "Any goal", text: "Today's block goes straight to getting the missing tool first." },
   ],
 };
 

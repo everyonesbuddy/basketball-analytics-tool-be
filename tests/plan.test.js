@@ -43,7 +43,7 @@ test("no modes: every goal block gets the same execution reminder in the app", (
   assert.equal(plan.modeFor(null), null);
 });
 
-test("pointers come from the goal's toggles: causation by animate or inanimate, pacing by time to result, the tool line when missing", () => {
+test("pointers come from the goal's toggles: causation by animate or inanimate, pacing by time to result", () => {
   const p = (o) => plan.pointersFor(goal({ obstacle: o }));
   assert.match(p({}).target, /Isolate 1 single obstacle/);
   assert.match(p({}).causation, /Pick your pathway/);
@@ -53,10 +53,10 @@ test("pointers come from the goal's toggles: causation by animate or inanimate, 
   assert.match(pf2.causation, /^Animate target/);
   assert.match(pf2.pacing, /^Several quick obstacles/);
   assert.equal(pf2.tag, "Multiple obstacles · Animate · Pacing: Several quick obstacles");
-  const missing = p({ structure: "single", nature: "inanimate", timeToResult: "medium", hasTool: false });
-  assert.match(missing.causation, /^Inanimate target/);
-  assert.match(missing.tool, /Missing tool/);
-  assert.match(missing.tag, /Missing tool$/);
+  const bass = p({ structure: "single", nature: "inanimate", timeToResult: "medium" });
+  assert.match(bass.causation, /^Inanimate target/);
+  assert.equal(bass.tag, "1 single obstacle · Inanimate · Pacing: 1 obstacle sprint (1 to 2 weeks)");
+  assert.equal(bass.tool, undefined, "no tool check");
   assert.equal(plan.pointersFor(null), null);
 });
 

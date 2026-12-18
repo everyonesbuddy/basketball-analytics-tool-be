@@ -77,8 +77,8 @@ function daysFor(category) {
 
 /**
  * A goal's execution pointers, from the toggles set when it was made: the
- * target, a causation check (by animate or inanimate), the pacing rule (by
- * time to result) and the tool line when a tool is missing, plus a one-line
+ * target, a causation check (by animate or inanimate) and the pacing rule
+ * (by time to result), plus a one-line
  * tag for its card ("Multiple obstacles · Animate · Several quick obstacles").
  */
 function pointersFor(goal) {
@@ -89,13 +89,11 @@ function pointersFor(goal) {
     o.structure === "multiple" ? "Multiple obstacles" : o.structure === "single" ? "1 single obstacle" : null,
     o.nature === "animate" ? "Animate" : o.nature === "inanimate" ? "Inanimate" : null,
     pace ? `Pacing: ${pace.tag}` : null,
-    o.hasTool === false ? "Missing tool" : null,
   ].filter(Boolean);
   return {
     target: POINTERS.target,
     causation: POINTERS.causation[o.nature] || POINTERS.causation.unset,
     pacing: pace ? pace.line : null,
-    tool: o.hasTool === false ? POINTERS.tool : null,
     tag: tag.length ? tag.join(" · ") : null,
   };
 }
