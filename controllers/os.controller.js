@@ -108,12 +108,19 @@ function goalFields(body, { partial = false } = {}) {
   set("notes", body.notes === undefined ? undefined : str(body.notes, 4000));
   if (body.percent !== undefined) set("percent", Math.max(0, Math.min(100, Number(body.percent) || 0)));
   if (body.obstacle) {
-    const kind = body.obstacle.kind === "tiered" ? "tiered" : "single";
+    const o = body.obstacle;
+    const one = (v, list) => (list.includes(v) ? v : null);
+    const structure = one(o.structure, ["single", "multiple"]);
+    const kind = structure ? (structure === "multiple" ? "tiered" : "single") : o.kind === "tiered" ? "tiered" : "single";
     set("obstacle", {
-      text: str(body.obstacle.text, 1000),
+      text: str(o.text, 1000),
       kind,
-      bounded: kind === "tiered" && typeof body.obstacle.bounded === "boolean" ? body.obstacle.bounded : null,
-      parallel: kind === "tiered" && typeof body.obstacle.parallel === "boolean" ? body.obstacle.parallel : null,
+      bounded: kind === "tiered" && typeof o.bounded === "boolean" ? o.bounded : null,
+      parallel: kind === "tiered" && typeof o.parallel === "boolean" ? o.parallel : null,
+      structure,
+      nature: one(o.nature, ["animate", "inanimate"]),
+      timeToResult: one(o.timeToResult, ["short", "medium", "long", "live"]),
+      hasTool: typeof o.hasTool === "boolean" ? o.hasTool : null,
     });
   }
   if (body.windowStart !== undefined && DATE.test(body.windowStart)) set("windowStart", body.windowStart);
@@ -261,7 +268,7 @@ exports.saveReview = async (req, res) => {
   const entries = (Array.isArray(req.body?.entries) ? req.body.entries : [])
     .filter((e) => isId(e.goal))
     .slice(0, 12)
-    .map((e) => ({ goal: e.goal, mode: ["m1", "m2single", "m2tiered"].includes(e.mode) ? e.mode : undefined }));
+    .map((e) => ({ goal: e.goal, status: ["on-track", "stalled", "cleared"].includes(e.status) ? e.status : null }));
   const review = await Review.findOneAndUpdate(
     { owner: req.user.id, week },
     { $set: { entries, notes: str(req.body?.notes, 4000) } },

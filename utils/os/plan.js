@@ -3,7 +3,7 @@
  * to test: which schedule today follows, which block is now, what's next,
  * each goal's window, and what to do when a window ends.
  */
-const { CATEGORIES, SCHEDULES, QUOTES } = require("../../config/os/framework");
+const { CATEGORIES, SCHEDULES, POINTERS, QUOTES } = require("../../config/os/framework");
 
 const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_TZ = "America/New_York";
@@ -73,6 +73,31 @@ function daysFor(category) {
   if (v1) return "Mon, Wed, Fri";
   if (v2) return "Tue, Thu";
   return "Not scheduled";
+}
+
+/**
+ * A goal's execution pointers, from the toggles set when it was made: the
+ * target, a causation check (by animate or inanimate), the pacing rule (by
+ * time to result) and the tool line when a tool is missing, plus a one-line
+ * tag for its card ("Multiple obstacles · Animate · Several quick obstacles").
+ */
+function pointersFor(goal) {
+  if (!goal) return null;
+  const o = goal.obstacle || {};
+  const pace = POINTERS.pacing[o.timeToResult] || null;
+  const tag = [
+    o.structure === "multiple" ? "Multiple obstacles" : o.structure === "single" ? "1 single obstacle" : null,
+    o.nature === "animate" ? "Animate" : o.nature === "inanimate" ? "Inanimate" : null,
+    pace ? `Pacing: ${pace.tag}` : null,
+    o.hasTool === false ? "Missing tool" : null,
+  ].filter(Boolean);
+  return {
+    target: POINTERS.target,
+    causation: POINTERS.causation[o.nature] || POINTERS.causation.unset,
+    pacing: pace ? pace.line : null,
+    tool: o.hasTool === false ? POINTERS.tool : null,
+    tag: tag.length ? tag.join(" · ") : null,
+  };
 }
 
 /** Kept for the response shape: no modes now, the execution reminder is the same for every block. */
@@ -181,7 +206,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
   for (const c of CATEGORIES) {
     const g = active.get(c.key);
     if (!g) continue;
-    perGoal.set(c.key, { goal: g, ...modeFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
+    perGoal.set(c.key, { goal: g, ...modeFor(g), pointers: pointersFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
   }
 
   const firstStartOf = (cat) => schedule.blocks.find((x) => x.goal === cat)?.start;
@@ -194,6 +219,8 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
       category: b.goal || null,
       goalId: info ? String(info.goal._id) : null,
       goalTitle: info?.goal.title || null,
+      pointers: info?.pointers || null,
+      daysLeft: info ? info.window.daysLeft : null,
       mode: info?.mode || null,
       modeName: null,
       reason: info?.reason || (b.goal ? "No active goal in this category yet." : null),
@@ -236,6 +263,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
         categoryName: c.name,
         // Goals alternate: only the categories with a block on today's schedule are on today.
         scheduledToday: schedule.blocks.some((b) => b.goal === c.key),
+        pointers: info?.pointers || null,
         days: daysFor(c.key),
         goal: info?.goal || null,
         mode: info?.mode || null,
@@ -277,6 +305,8 @@ function buildReview({ goals = [], logs = [], date }) {
         mode: m.mode,
         modeName: null,
         reason: m.reason,
+        days: daysFor(g.category),
+        pointers: pointersFor(g),
         // Check-ins this week: days you moved it forward, and whether you cleared it.
         sessions: week.length,
         daysWorked: new Set(week.map((l) => l.date)).size,
@@ -286,4 +316,4 @@ function buildReview({ goals = [], logs = [], date }) {
     });
 }
 
-module.exports = { daysFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
+module.exports = { pointersFor, daysFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };

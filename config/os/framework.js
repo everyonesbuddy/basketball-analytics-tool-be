@@ -17,7 +17,7 @@ const CATEGORIES = [
 // A block's `goal` is the category it's for; blocks without one are rest, prep or breaks.
 // The day runs 6:30 AM to 11:30 PM; sleep is 11:30 PM to 6:30 AM.
 const MORNING = [
-  { start: "06:30", end: "06:40", label: "Wake & prime", note: "Hydrate, no phone, confirm today's active obstacles" },
+  { start: "06:30", end: "06:40", label: "Wake & prime", note: "Hydrate, no phone, confirm today's 1 active obstacle per block" },
   { start: "06:40", end: "07:25", label: "Physical 1", goal: "P1", note: "Daily anchor: primary fitness and health" },
   { start: "07:25", end: "08:30", label: "Morning prep & fuel", note: "Shower, breakfast, unhurried transition" },
   { start: "08:30", end: "12:00", label: "Professional/Financial 1, block 1", goal: "PF1", note: "Daily anchor: primary career or business" },
@@ -28,8 +28,8 @@ const EVENING = [
 ];
 const NIGHT = [
   { start: "20:15", end: "23:15", label: "Free time", note: "Relax, read, socialize, decompress without guilt" },
-  { start: "23:15", end: "23:30", label: "Daily victory log", note: "Check off finished goal blocks and note cleared obstacles" },
-  { start: "23:30", end: "24:00", label: "Sleep", note: "7 hours, so fatigue never becomes an obstacle" },
+  { start: "23:15", end: "23:30", label: "Tomorrow's target check", note: "Pick tomorrow's 1 isolated obstacle per block" },
+  { start: "23:30", end: "24:00", label: "Sleep", note: "7 hours, so fatigue never becomes an internal obstacle" },
 ];
 
 const SCHEDULES = {
@@ -65,24 +65,50 @@ const SCHEDULES = {
     name: "Sunday",
     blocks: [
       { start: "06:30", end: "14:00", label: "Free time" },
-      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true, note: "Goal block consistency, progress check, windows ending this week" },
+      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true, note: "Check resistance, spot tool ceilings, set next targets" },
       { start: "14:30", end: "24:00", label: "Free time" },
     ],
   },
 };
 
+// The goal's pointers, from the toggles set when it was made.
+const POINTERS = {
+  target: "Isolate 1 single obstacle in front of you right now. Ignore the rest until it clears.",
+  causation: {
+    animate: "Animate target: a setup or feint first (permutation 4) beats a raw single push. Vary your start time so they can't brace.",
+    inanimate: "Inanimate target: apply clean magnitude and continuous duration. If 1 tool stalls, combine forces or leverage.",
+    unset: "Pick your pathway: a fast single strike (permutation 1), or a setup then your primary strike (permutation 4).",
+  },
+  pacing: {
+    short: { tag: "Several quick obstacles", line: "Several quick obstacles: clear them one after another until the clock runs out." },
+    medium: { tag: "1 obstacle sprint (1 to 2 weeks)", line: "1 obstacle sprint: stay locked on this target block after block until it clears." },
+    long: { tag: "Heavy obstacle (1 to 6 months)", line: "Heavy obstacle: apply steady pressure; showing up to this block is the win." },
+    live: { tag: "Live clock", line: "Live clock: take obstacles one after another in real time until the buzzer." },
+  },
+  tool: "Missing tool: this block goes to getting it first.",
+  stalled: "Tool ceiling alert: stop repeating the same stimulus. Upgrade your tool, switch to a setup and primary strike (different stimuli, one after another), or vary your start time.",
+};
+
+// The Framework page: a field manual.
 const FRAMEWORK = {
-  intro: "Goals, a window to finish each one in, and a daily schedule with a block for each. In every block, apply your cause to the obstacle in front of you.",
-  dailyWin: "You control applying the cause, not when the obstacle gives way. A good day is showing up to your goal blocks and executing.",
-  windowEnd: [
-    { when: "Completed early", then: "Expand the scope for depth or polish, pull in bonus sub-goals, or start the next goal early." },
-    { when: "Completed on time", then: "Set the next goal in that category." },
-    { when: "Not completed", then: "Roll it over one full window. If steady work stalled, upgrade the tool or switch your approach instead of repeating it." },
+  title: "Goal Pursuit & Causation Framework",
+  sub: "Goals, obstacles, stimuli, and the schedule that runs them.",
+  sequence: ["Goal", "Immediate obstacle", "Principle of causation", "Effect"],
+  coreRule: "In every block, isolate 1 single obstacle in front of your goal and apply your chosen cause. You control applying the cause, not when the obstacle gives way. Showing up to your goal blocks and executing is the win.",
+  quickPicker: [
+    { name: "Personal preference (fast, higher risk)", path: "1 single stimulus", text: "One continuous input (magnitude and uninterrupted start-to-end duration) that clears the obstacle outright. Use when resistance is low or you have a clear surprise opening." },
+    { name: "Best strategic path (highest success)", path: "Different stimuli, one after another", text: "Use a setup, unlock or feint first to drop resistance before landing your primary stimulus." },
+    { name: "Safest path (lowest risk)", path: "Same stimulus, repeated over time", text: "Apply smaller, repeatable stimuli one after another to build progress steadily." },
+    { name: "Tool ceiling override", path: "Same or different stimuli, at the same time", text: "Combine forces or channels at once when one tool hits its limit." },
+    { name: "Animate target rule", path: "Unpredictable timing", text: "Against living obstacles or habits, predictable start times are weaker. Choose an unpredictable, unexpected start time so the obstacle can't brace." },
   ],
-  weeklyReview: [
-    "Goal blocks: how consistent were you across all six categories?",
-    "Progress check: anything that went past its expected time without progress? Upgrade the tool or switch the approach for Monday.",
-    "Windows: any ending this week? Set the next goals.",
+  pacingNote: "Set by obstacle structure and the time to result per the longest causation option per obstacle.",
+  pacing: [
+    { name: "Short", when: "Minutes or hours per obstacle", text: "Several quick obstacles: go after as many as you can, one after another (or batch them at once)." },
+    { name: "Moderate", when: "1 to 2 weeks per obstacle", text: "Stay locked on 1 single obstacle across consecutive blocks until it clears." },
+    { name: "Long", when: "1 to 6 months per obstacle", text: "One heavy obstacle: keep steady continuous or repeated stimuli; showing up is the win." },
+    { name: "Live event", when: "A fixed real-time clock", text: "Take recurring obstacles one after another in real time until the clock runs out." },
+    { name: "Missing a tool", when: "Any goal", text: "Today's block goes straight to getting the missing tool first." },
   ],
 };
 
@@ -95,4 +121,4 @@ const QUOTES = [
   "You're always one right move within the right range of time from a hit, and a hit from a hot streak. Don't miss your move. Don't miss your time. But if you do, go again. Keep moving. Never give up.",
 ];
 
-module.exports = { CATEGORIES, SCHEDULES, MODES, FRAMEWORK, QUOTES };
+module.exports = { CATEGORIES, SCHEDULES, POINTERS, MODES, FRAMEWORK, QUOTES };
