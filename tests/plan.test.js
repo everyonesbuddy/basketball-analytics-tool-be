@@ -38,13 +38,50 @@ test("windows: each category's length, month ends clamp", () => {
   assert.equal(CATEGORIES.length, 6);
 });
 
-test("mode is a hint from the goal: chip-away goals are Mode 2 in %, others Mode 2 clear it", () => {
-  assert.equal(plan.modeFor(goal()).mode, "m2single");
+test("mode is the pacing boundary: from the time to result, a missing tool first, unclassified goals get a plain hint", () => {
+  assert.equal(plan.modeFor(goal()).mode, null);
   assert.match(plan.modeFor(goal()).reason, /Work on it/);
-  const tiered = plan.modeFor(goal({ obstacle: { kind: "tiered" }, percent: 20 }));
-  assert.equal(tiered.mode, "m2tiered");
-  assert.match(tiered.reason, /20% so far/);
+  const multiple = plan.modeFor(goal({ obstacle: { kind: "tiered" }, percent: 20 }));
+  assert.match(multiple.reason, /20% so far/);
+  assert.equal(plan.modeFor(goal({ obstacle: { structure: "single", timeToResult: "long" } })).mode, "b3");
+  assert.match(plan.modeFor(goal({ obstacle: { structure: "single", timeToResult: "long" } })).reason, /showing up/);
+  assert.equal(plan.modeFor(goal({ obstacle: { structure: "multiple", timeToResult: "medium", pacing: "b1" } })).mode, "b1", "set by hand wins");
+  assert.match(plan.modeFor(goal({ obstacle: { hasTool: false, timeToResult: "short" } })).reason, /Missing tool/);
   assert.equal(plan.modeFor(null), null);
+});
+
+test("obstacle classification: cleaned, named, sub-goals and the causal rule", () => {
+  // Yourself: single (articulated) and animate (mixed), whatever else was sent.
+  const me = plan.cleanObstacle({ internal: true, structure: "multiple", arrangement: "series", nature: "inanimate", situation: "zero-sum" });
+  assert.deepEqual([me.structure, me.form, me.arrangement, me.nature, me.situation, me.kind], ["single", "articulated", null, "animate", "mixed", "single"]);
+  assert.equal(plan.obstacleLabel(me), "Single obstacle (articulated body form) AND Animate obstacle (mixed situation)");
+  assert.deepEqual(plan.ruleFor(me).best, [4, 5]);
+
+  const defense = plan.cleanObstacle({ structure: "single", form: "network", nature: "animate", situation: "zero-sum", timeToResult: "live", arrangement: "series" });
+  assert.equal(defense.arrangement, null, "arrangement is only for multiple obstacles");
+  assert.equal(plan.ruleFor(defense).key, "single-network-zero-sum");
+  assert.equal(plan.adviceFor(goal({ obstacle: defense })).pacing.key, "b4");
+  assert.match(plan.adviceFor(goal({ obstacle: defense })).timing, /unpredictable/);
+
+  const crate = plan.cleanObstacle({ structure: "single", form: "rigid", nature: "inanimate", situation: "mixed" });
+  assert.equal(crate.situation, null, "no goal relationship for inanimate obstacles");
+  assert.deepEqual(plan.ruleFor(crate).best, [1, 3, 2]);
+
+  const doors = plan.cleanObstacle({ structure: "multiple", arrangement: "series", nature: "inanimate" });
+  assert.equal(doors.kind, "tiered");
+  assert.equal(plan.subGoalFor(doors).kind, "prerequisite");
+  const customers = plan.cleanObstacle({ structure: "multiple", arrangement: "recurring-place", nature: "animate", situation: "non-zero-sum", timeToResult: "short" });
+  assert.equal(plan.subGoalFor(customers).kind, "incremental");
+  assert.equal(plan.ruleFor(customers).key, "multiple-recurring-animate");
+  assert.equal(plan.obstacleLabel(customers), "Multiple obstacles (recurring arrangement, across place) AND Animate obstacles (non-zero-sum situation)");
+  assert.equal(plan.subGoalFor({ ...crate, hasTool: false }).kind, "prerequisite");
+
+  // Unclassified: overall best path, nothing invented.
+  const a = plan.adviceFor(goal({ obstacle: { text: "x" } }));
+  assert.deepEqual(a.permutations.map((p) => p.n), [4]);
+  assert.equal(a.label, null);
+  assert.equal(a.classified, false);
+  assert.equal(plan.cleanObstacle({ permutation: 9 }).permutation, null);
 });
 
 test("window end: early, on time, roll over", () => {

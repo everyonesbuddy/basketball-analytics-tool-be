@@ -3,7 +3,7 @@
  * to test: which schedule today follows, which block is now, what's next,
  * each goal's window, and what to do when a window ends.
  */
-const { CATEGORIES, SCHEDULES, MODES, QUOTES } = require("../../config/os/framework");
+const { CATEGORIES, SCHEDULES, MODES, PACING, PERMUTATIONS, FRAMEWORK, QUOTES } = require("../../config/os/framework");
 
 const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_TZ = "America/New_York";
@@ -65,18 +65,135 @@ const round = (n) => Math.round(n * 10) / 10;
 
 const byTime = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
 
+const pick = (v, list) => (list.includes(v) ? v : null);
+const ARRANGEMENTS = ["series", "distributed", "recurring-time", "recurring-place", "recurring-both"];
+
 /**
- * The framework's mode for a goal, as a hint for how to attack it today: a
- * goal you chip away at (tiered) is Mode 2 in %; otherwise Mode 2, clear it.
- * Where you actually are on a given day is your call (see the reminders).
+ * A goal's obstacle as saved: only known values, the parts that don't apply
+ * cleared (a form for a single obstacle, an arrangement for multiple, a
+ * situation only when animate), and the old `kind` kept in step.
+ */
+function cleanObstacle(o = {}) {
+  const internal = o.internal === true;
+  // The obstacle is yourself: single (articulated body) and animate (mixed).
+  let structure = internal ? "single" : pick(o.structure, ["single", "multiple"]);
+  if (!structure && o.kind === "tiered") structure = "multiple";
+  const nature = internal ? "animate" : pick(o.nature, ["animate", "inanimate"]);
+  const perm = Number(o.permutation);
+  return {
+    text: String(o.text || "").trim().slice(0, 1000),
+    kind: structure === "multiple" ? "tiered" : "single",
+    bounded: null,
+    parallel: null,
+    structure,
+    form: structure === "single" ? (internal ? "articulated" : pick(o.form, ["rigid", "articulated", "network"])) : null,
+    arrangement: structure === "multiple" ? pick(o.arrangement, ARRANGEMENTS) : null,
+    nature,
+    situation: nature === "animate" ? (internal ? "mixed" : pick(o.situation, ["zero-sum", "non-zero-sum", "mixed"])) : null,
+    internal,
+    hasTool: typeof o.hasTool === "boolean" ? o.hasTool : null,
+    timeToResult: pick(o.timeToResult, ["short", "medium", "long", "live"]),
+    pacing: pick(o.pacing, ["b1", "b2", "b3", "b4"]),
+    permutation: Number.isInteger(perm) && perm >= 1 && perm <= 5 ? perm : null,
+  };
+}
+
+const structureOf = (o = {}) => o.structure || (o.kind === "tiered" ? "multiple" : o.kind === "single" && (o.form || o.nature) ? "single" : null);
+
+/** The obstacle in the framework's naming: "Single obstacle (articulated body form) AND Animate obstacle (mixed situation)". */
+function obstacleLabel(o = {}) {
+  const structure = structureOf(o);
+  const forms = Object.fromEntries(FRAMEWORK.obstacles.single.forms.map((f) => [f.key, f.name.toLowerCase()]));
+  const arr = { series: "concurrent arrangement, in series", distributed: "concurrent arrangement, distributed", "recurring-time": "recurring arrangement, across time", "recurring-place": "recurring arrangement, across place", "recurring-both": "recurring arrangement, across time and place" };
+  const one =
+    structure === "single" ? `Single obstacle${o.form ? ` (${forms[o.form]} form)` : ""}` : structure === "multiple" ? `Multiple obstacles${o.arrangement ? ` (${arr[o.arrangement]})` : ""}` : null;
+  const plural = structure === "multiple" ? "obstacles" : "obstacle";
+  const two = o.nature === "animate" ? `Animate ${plural}${o.situation ? ` (${o.situation} situation)` : ""}` : o.nature === "inanimate" ? `Inanimate ${plural}` : null;
+  if (!one && !two) return null;
+  return [one, two].filter(Boolean).join(" AND ");
+}
+
+/** Prerequisite (in series, or a missing tool) or incremental (distributed or recurring) sub-goals. */
+function subGoalFor(o = {}) {
+  if (o.hasTool === false) return { kind: "prerequisite", text: "Missing tool: getting it is the first prerequisite sub-goal." };
+  if (structureOf(o) !== "multiple") return null;
+  if (o.arrangement === "series") return { kind: "prerequisite", text: "Each obstacle cleared is a prerequisite sub-goal for the next." };
+  if (o.arrangement) return { kind: "incremental", text: "Each obstacle cleared is an incremental sub-goal: partial progress toward the goal." };
+  return null;
+}
+
+/** Which causal rule fits the obstacle, and its best permutations (4E). */
+function ruleFor(o = {}) {
+  const structure = structureOf(o);
+  const key =
+    structure === "multiple"
+      ? o.arrangement === "series"
+        ? "multiple-series"
+        : o.arrangement === "distributed"
+          ? "multiple-distributed"
+          : o.arrangement && o.nature
+            ? `multiple-recurring-${o.nature}`
+            : null
+      : structure === "single" && o.nature === "inanimate"
+        ? o.form === "rigid"
+          ? "single-rigid-inanimate"
+          : o.form
+            ? "single-articulated-inanimate"
+            : null
+        : structure === "single" && o.nature === "animate" && o.situation
+          ? o.form === "network"
+            ? o.situation === "zero-sum"
+              ? "single-network-zero-sum"
+              : "single-network-cooperative"
+            : `single-animate-${o.situation}`
+          : null;
+  return key ? FRAMEWORK.rules.find((r) => r.key === key) || null : null;
+}
+
+/** The pacing boundary: set by hand, else from the time to result. */
+function pacingKey(o = {}) {
+  if (o.pacing) return o.pacing;
+  return { short: "b1", medium: "b2", long: "b3", live: "b4" }[o.timeToResult] || null;
+}
+
+/**
+ * How to run a goal's blocks, from its obstacle: the classification, sub-goal
+ * type, pacing boundary, and the causal rule with its best permutations.
+ * Unclassified parts are left out, and the overall best path (permutation 4)
+ * is the fallback.
+ */
+function adviceFor(goal) {
+  if (!goal) return null;
+  const o = goal.obstacle || {};
+  const rule = ruleFor(o);
+  const pk = pacingKey(o);
+  const best = rule ? rule.best : [4];
+  const perm = (n) => PERMUTATIONS.find((p) => p.n === n);
+  return {
+    label: obstacleLabel(o),
+    subGoal: subGoalFor(o),
+    pacing: pk ? { key: pk, ...PACING[pk] } : null,
+    rule: rule ? { key: rule.key, title: rule.title, core: rule.core, tip: rule.tip } : null,
+    permutations: best.map((n) => ({ n, name: perm(n).name, tag: perm(n).tag, profile: perm(n).profile })),
+    chosen: o.permutation ? { n: o.permutation, name: perm(o.permutation).name } : null,
+    timing: o.nature === "animate" ? "Animate: an unpredictable start time raises the chance of success." : null,
+    classified: Boolean(rule && pk),
+  };
+}
+
+/**
+ * The goal's pacing boundary as its "mode", with today's expectation as the
+ * reason. A missing tool comes first: the block goes to getting it.
  */
 function modeFor(goal) {
   if (!goal) return null;
-  const tiered = goal.obstacle?.kind === "tiered";
-  return {
-    mode: tiered ? "m2tiered" : "m2single",
-    reason: tiered ? `Chip away: clear a % of it today. ${round(goal.percent || 0)}% so far.` : "Work on it. At the end of the block, tap how it went.",
-  };
+  const o = goal.obstacle || {};
+  const pk = pacingKey(o);
+  const multiple = structureOf(o) === "multiple";
+  const pct = multiple ? ` ${round(goal.percent || 0)}% so far.` : "";
+  if (o.hasTool === false) return { mode: pk, reason: `Missing tool: today's block goes to getting it (a prerequisite sub-goal).${pct}` };
+  if (pk) return { mode: pk, reason: `${PACING[pk].expectation}${pct}` };
+  return { mode: null, reason: multiple ? `Chip away: each obstacle cleared adds progress.${pct}` : "Work on it. At the end of the block, tap how it went." };
 }
 
 /** Where a goal stands in its window, and what the framework says to do at the end. */
@@ -85,9 +202,9 @@ function windowStatus(goal, today) {
   const left = daysBetween(today, goal.windowEnd);
   const done = goal.status === "completed" || (goal.percent || 0) >= 100;
   let next = null;
-  if (done && left > 0) next = { scenario: "early", text: "Done early: expand the scope to fill the window, or pull in a related tiered obstacle." };
-  else if (left < 0 && done) next = { scenario: "on-time", text: "Window over and goal done: set the next goal and classify its obstacle." };
-  else if (left < 0) next = { scenario: "rollover", text: "Window over and not done: roll it over one full window." };
+  if (done && left > 0) next = { scenario: "early", text: "Done early: expand the scope for depth or polish, pull in bonus incremental sub-goals, or start the next goal early." };
+  else if (left < 0 && done) next = { scenario: "on-time", text: "Window over and goal done: set the next goal and assign its pacing boundary before scheduling it." };
+  else if (left < 0) next = { scenario: "rollover", text: "Window over and not done: roll it over one full window. Tool ceiling check: if steady work stalled, upgrade the tool or switch permutations." };
   return { totalDays: total, daysLeft: Math.max(left, 0), ended: left < 0, done, next };
 }
 
@@ -179,7 +296,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
   for (const c of CATEGORIES) {
     const g = active.get(c.key);
     if (!g) continue;
-    perGoal.set(c.key, { goal: g, ...modeFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
+    perGoal.set(c.key, { goal: g, ...modeFor(g), advice: adviceFor(g), window: windowStatus(g, date), loggedToday: loggedToday(g), outcomeToday: todayOutcome(g), logIdToday: todayLog(g)?._id ? String(todayLog(g)._id) : null });
   }
 
   const firstStartOf = (cat) => schedule.blocks.find((x) => x.goal === cat)?.start;
@@ -195,7 +312,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
       mode: info?.mode || null,
       modeName: info ? (info.mode ? MODES[info.mode].name : null) : null,
       reason: info?.reason || (b.goal ? "No active goal in this category yet." : null),
-      tiered: info?.goal.obstacle?.kind === "tiered",
+      tiered: structureOf(info?.goal.obstacle) === "multiple",
       loggedToday: info ? loggedBlock(info.goal, b.start, firstStartOf(b.goal)) : false,
       outcomeToday: info ? outcomeOf(blockLog(info.goal, b.start, firstStartOf(b.goal))) : null,
       logIdToday: info && blockLog(info.goal, b.start, firstStartOf(b.goal))?._id ? String(blockLog(info.goal, b.start, firstStartOf(b.goal))._id) : null,
@@ -236,6 +353,7 @@ function buildToday({ goals = [], logs = [], at = new Date(), tz = zone(), revie
         mode: info?.mode || null,
         modeName: info ? (info.mode ? MODES[info.mode].name : null) : null,
         reason: info?.reason || null,
+        advice: info?.advice || null,
         window: info?.window || null,
         loggedToday: info?.loggedToday || false,
         outcomeToday: info?.outcomeToday || null,
@@ -272,6 +390,7 @@ function buildReview({ goals = [], logs = [], date }) {
         mode: m.mode,
         modeName: m.mode ? MODES[m.mode].name : null,
         reason: m.reason,
+        advice: adviceFor(g),
         // Check-ins this week: days you moved it forward, and whether you cleared it.
         sessions: week.length,
         daysWorked: new Set(week.map((l) => l.date)).size,
@@ -281,4 +400,4 @@ function buildReview({ goals = [], logs = [], date }) {
     });
 }
 
-module.exports = { upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };
+module.exports = { cleanObstacle, obstacleLabel, subGoalFor, ruleFor, pacingKey, adviceFor, upcoming, buildFocus, addDays, weekdayOf, localParts, dayType, blockAt, addMonths, windowFor, modeFor, windowStatus, buildToday, buildReview, weekOf, quoteFor, toMin };

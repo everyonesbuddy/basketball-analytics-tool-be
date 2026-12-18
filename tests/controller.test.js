@@ -28,11 +28,12 @@ test("new goal gets its category's window", async () => {
   let made;
   Goal.create = async (doc) => (made = doc);
   const r = res();
-  await c.createGoal({ user, body: { category: "PF2", title: "Call 200 prospects", windowStart: "2026-07-01", obstacle: { kind: "tiered", bounded: false } } }, r);
+  await c.createGoal({ user, body: { category: "PF2", title: "Call 200 prospects", windowStart: "2026-07-01", obstacle: { structure: "multiple", arrangement: "distributed", nature: "animate", situation: "non-zero-sum", timeToResult: "short" } } }, r);
   assert.equal(r.statusCode, 201);
   assert.equal(made.windowEnd, "2026-09-30");
-  assert.equal(made.obstacle.kind, "tiered");
-  assert.equal(made.obstacle.bounded, false);
+  assert.equal(made.obstacle.kind, "tiered", "multiple obstacles keep the old % tracking");
+  assert.equal(made.obstacle.arrangement, "distributed");
+  assert.equal(made.obstacle.timeToResult, "short");
 });
 
 test("rolling over starts a fresh window with the same goal", async () => {
