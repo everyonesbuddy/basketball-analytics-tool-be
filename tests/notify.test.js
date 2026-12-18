@@ -26,19 +26,14 @@ test("morning brief at the chosen time, with the first block and tonight's dinne
   assert.ok(!notify.dueNotifications({ ...at("2026-11-02T06:33:00-05:00"), settings: { brief: false } }).some((x) => x.kind === "brief"));
 });
 
-test("block start; block end check-in with buttons; nothing once checked in", () => {
+test("block start carries the pacing pointer; no check-in notifications at block end", () => {
   const start = notify.dueNotifications(at("2026-11-02T08:31:00-05:00"));
   const b = start.find((x) => x.kind === "blocks");
   assert.equal(b.title, "Now: PF1 · Sign 3 facilities");
-  assert.match(b.body, /^Until \d{1,2}:\d{2} [AP]M\. Move it forward\.$/);
-  const end = notify.dueNotifications(at("2026-11-02T07:27:00-05:00"));
-  const c = end.find((x) => x.kind === "checkin");
-  assert.equal(c.checkin.goalId, "g1");
-  assert.deepEqual(c.actions.map((a) => a.action), ["progress", "cleared"]);
-  const logged = notify.dueNotifications(at("2026-11-02T07:27:00-05:00", [{ goal: "g1", date: "2026-11-02", block: "06:40", mode: "m2tiered", outcome: "progress" }]));
-  assert.ok(!logged.some((x) => x.kind === "checkin"));
+  assert.match(b.body, /^Until \d{1,2}:\d{2} [AP]M\. Isolate 1 obstacle and apply your cause\.$/);
+  assert.ok(!notify.dueNotifications(at("2026-11-02T07:27:00-05:00")).some((x) => x.kind === "checkin"));
   // breaks never notify
-  assert.deepEqual(keys(notify.dueNotifications(at("2026-11-02T12:01:00-05:00"))).filter((k) => !k.startsWith("checkin")), []);
+  assert.deepEqual(keys(notify.dueNotifications(at("2026-11-02T12:01:00-05:00"))), []);
 });
 
 test("weekly review at its slot and Sunday evening, not when done", () => {

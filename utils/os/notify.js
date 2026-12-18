@@ -79,21 +79,7 @@ function dueNotifications({ today, minutes, raw = {}, dinner = null, settings = 
   for (const b of today.blocks) {
     if (!b.category || !b.goalId) continue;
     if (s.blocks && justNow(minutes, b.start, window) && !b.loggedToday) {
-      add({ key: `block:${date}:${b.start}`, kind: "blocks", title: `Now: ${b.category} · ${b.goalTitle}`, body: `Until ${clock(b.end)}. Move it forward.`, tag: `block-${b.start}` });
-    }
-    if (s.checkin && justNow(minutes, b.end === "24:00" ? "23:59" : b.end, window) && !b.loggedToday) {
-      add({
-        key: `checkin:${date}:${b.start}`,
-        kind: "checkin",
-        title: `Done with ${b.category}?`,
-        body: `${b.goalTitle}: moved it forward today, or cleared it?`,
-        tag: `block-${b.start}`,
-        checkin: { goalId: b.goalId, block: b.start, date },
-        actions: [
-          { action: "progress", title: "Moved it forward" },
-          { action: "cleared", title: "Cleared it" },
-        ],
-      });
+      add({ key: `block:${date}:${b.start}`, kind: "blocks", title: `Now: ${b.category} · ${b.goalTitle}`, body: `Until ${clock(b.end)}. ${b.pointers?.tool || b.pointers?.pacing || "Isolate 1 obstacle and apply your cause."}`, tag: `block-${b.start}` });
     }
   }
 
