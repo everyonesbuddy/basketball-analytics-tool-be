@@ -9,6 +9,7 @@ const reviewSchema = new mongoose.Schema(
       {
         goal: { type: mongoose.Schema.Types.ObjectId, ref: "OsGoal" },
         mode: { type: String, enum: ["m1", "m2single", "m2tiered"] },
+        status: { type: String, enum: ["on-track", "stalled", "cleared", null], default: null },
       },
     ],
     notes: { type: String, trim: true, maxlength: 4000, default: "" },

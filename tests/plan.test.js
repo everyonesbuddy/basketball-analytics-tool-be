@@ -43,6 +43,23 @@ test("no modes: every goal block gets the same execution reminder in the app", (
   assert.equal(plan.modeFor(null), null);
 });
 
+test("pointers come from the goal's toggles: causation by animate or inanimate, pacing by time to result, the tool line when missing", () => {
+  const p = (o) => plan.pointersFor(goal({ obstacle: o }));
+  assert.match(p({}).target, /Isolate 1 single obstacle/);
+  assert.match(p({}).causation, /Pick your pathway/);
+  assert.equal(p({}).pacing, null);
+  assert.equal(p({}).tag, null);
+  const pf2 = p({ structure: "multiple", nature: "animate", timeToResult: "short" });
+  assert.match(pf2.causation, /^Animate target/);
+  assert.match(pf2.pacing, /^Several quick obstacles/);
+  assert.equal(pf2.tag, "Multiple obstacles · Animate · Pacing: Several quick obstacles");
+  const missing = p({ structure: "single", nature: "inanimate", timeToResult: "medium", hasTool: false });
+  assert.match(missing.causation, /^Inanimate target/);
+  assert.match(missing.tool, /Missing tool/);
+  assert.match(missing.tag, /Missing tool$/);
+  assert.equal(plan.pointersFor(null), null);
+});
+
 test("window end: early, on time, roll over", () => {
   assert.equal(plan.windowStatus(goal({ status: "completed" }), "2026-11-10").next.scenario, "early");
   assert.equal(plan.windowStatus(goal({ obstacle: { kind: "tiered" }, percent: 100 }), "2026-12-02").next.scenario, "on-time");
