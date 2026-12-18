@@ -14,16 +14,19 @@ test("schedules: weekdays alternate, weekend has the review, blocks run in order
     for (let i = 1; i < s.blocks.length; i += 1) assert.equal(s.blocks[i].start, s.blocks[i - 1].end, `${k} gap at ${s.blocks[i].start}`);
     assert.equal(s.blocks.at(-1).end, "24:00");
   }
-  // Time allocations from the framework.
+  // Time allocations from the framework: two daily anchors, the other four alternate.
   const minutes = (key, cat) => SCHEDULES[key].blocks.filter((b) => b.goal === cat).reduce((m, b) => m + plan.toMin(b.end) - plan.toMin(b.start), 0);
+  const want = {
+    v1: { P1: 45, PF1: 330, PF2: 120, PC1: 75, P2: 0, PC2: 0 },
+    v2: { P1: 45, PF1: 360, P2: 90, PC2: 75, PF2: 0, PC1: 0 },
+  };
+  for (const [key, cats] of Object.entries(want)) for (const [cat, m] of Object.entries(cats)) assert.equal(minutes(key, cat), m, `${key} ${cat}`);
   for (const key of ["v1", "v2"]) {
-    assert.equal(minutes(key, "P1"), 45);
-    assert.equal(minutes(key, "P2"), 90);
-    assert.equal(minutes(key, "PF1"), 360);
-    assert.equal(minutes(key, "PF2"), 150);
-    assert.equal(minutes(key, "PC1"), 45);
-    assert.equal(minutes(key, "PC2"), 45);
+    assert.equal(SCHEDULES[key].blocks[0].start, "06:30");
+    assert.equal(SCHEDULES[key].blocks.filter((b) => b.goal).length, 5, `${key}: 4 goal categories, PF1 in two blocks`);
   }
+  assert.equal(plan.dayType("Sat"), "saturday");
+  assert.ok(!SCHEDULES.saturday.blocks.some((b) => b.goal || b.review), "Saturday has no mandatory blocks");
   assert.ok(SCHEDULES.weekend.blocks.some((b) => b.review && b.start === "14:00"));
 });
 
@@ -69,8 +72,12 @@ test("today: the block that is on now, its goal, and what needs attention", () =
   assert.ok(t.quote.length > 10);
 });
 
-test("today on a weekend asks for the review until it's saved", () => {
-  const at = new Date("2026-11-07T19:00:00Z"); // Saturday 2 p.m. New York
+test("Sunday asks for the review until it's saved; Saturday is free", () => {
+  const sat = plan.buildToday({ goals: [], logs: [], at: new Date("2026-11-07T19:00:00Z"), tz: "America/New_York" });
+  assert.equal(sat.dayType, "saturday");
+  assert.ok(!sat.attention.some((a) => a.kind === "review"));
+  assert.equal(sat.focus.state, "free");
+  const at = new Date("2026-11-08T19:00:00Z"); // Sunday 2 p.m. New York
   const t = plan.buildToday({ goals: [], logs: [], at, tz: "America/New_York" });
   assert.equal(t.dayType, "weekend");
   assert.ok(t.now.review);
@@ -103,7 +110,7 @@ test("focus: always one answer, and what's next across days", () => {
   const at = (iso, extra = {}) => plan.buildToday({ goals, logs: [], at: new Date(iso), tz, ...extra }).focus;
 
   // Saturday night: free time; next is the review (Sunday's slot)
-  let f = at("2026-10-31T23:30:00-04:00");
+  let f = at("2026-10-31T22:00:00-04:00");
   assert.equal(f.state, "free");
   assert.equal(f.next.review, true);
   assert.equal(f.next.day, "Tomorrow");
@@ -123,12 +130,13 @@ test("focus: always one answer, and what's next across days", () => {
   assert.equal(at("2026-11-01T16:00:00-05:00").state, "review");
   assert.equal(at("2026-11-01T16:00:00-05:00", { reviewDone: true }).state, "free");
 
-  // Monday in a goal block, then a break pointing to the next one
-  f = at("2026-11-02T06:20:00-05:00");
+  // Monday before 6:30: asleep; in a goal block, then a break pointing to the next one
+  assert.equal(at("2026-11-02T06:20:00-05:00").state, "off");
+  f = at("2026-11-02T06:45:00-05:00");
   assert.equal(f.state, "goal");
   assert.equal(f.block.goalTitle, "Run 5k under 25");
   assert.equal(f.next.goalTitle, "Ship v2");
-  f = at("2026-11-02T07:10:00-05:00");
+  f = at("2026-11-02T07:30:00-05:00");
   assert.equal(f.state, "break");
   assert.equal(f.next.start, "08:30");
 });
@@ -146,6 +154,6 @@ test("today's check-in is shown back as what was tapped", () => {
   const logs = [{ goal: "g2", date: "2026-11-02", block: "08:30", outcome: "cleared" }];
   const t = plan.buildToday({ goals, logs, at: new Date("2026-11-02T13:00:00-05:00"), tz: "America/New_York" });
   assert.equal(t.blocks.find((b) => b.start === "08:30").outcomeToday, "cleared");
-  assert.equal(t.blocks.find((b) => b.start === "12:30").outcomeToday, null);
+  assert.equal(t.blocks.find((b) => b.start === "13:00").outcomeToday, null);
   assert.equal(t.goals.find((g) => g.category === "PF1").outcomeToday, "cleared");
 });

@@ -28,14 +28,15 @@ const toMin = (hhmm) => {
   return h * 60 + m;
 };
 
-/** v1 on Mon/Wed/Fri, v2 on Tue/Thu, weekend on Sat/Sun. */
+/** v1 on Mon/Wed/Fri, v2 on Tue/Thu, a free Saturday, and Sunday ("weekend") with the review. */
 function dayType(weekday) {
-  if (["Sat", "Sun"].includes(weekday)) return "weekend";
+  if (weekday === "Sat") return "saturday";
+  if (weekday === "Sun") return "weekend";
   if (["Tue", "Thu"].includes(weekday)) return "v2";
   return "v1";
 }
 
-/** The block that holds `minutes` (the schedule runs 6:00 to midnight; before 6:00 is sleep). */
+/** The block that holds `minutes` (the schedule runs 6:30 to midnight; before 6:30 is sleep). */
 function blockAt(blocks, minutes) {
   return blocks.find((b) => minutes >= toMin(b.start) && minutes < toMin(b.end)) || null;
 }
@@ -148,9 +149,10 @@ function buildFocus({ date, minutes, weekday, nowBlock, perGoal, reviewDone, rev
   if (reviewBlock && !reviewDone && weekday === "Sun" && minutes >= toMin(reviewBlock.end)) {
     return { ...base, state: "review", block: null, text: "The weekly review is still due. Do it before Monday." };
   }
+  if (nowBlock?.label === "Sleep") return { ...base, state: "off", block: null, text: "Sleep. The day starts at 6:30 AM." };
   if (nowBlock && nowBlock.label !== "Free time") return { ...base, state: "break", block: nowBlock, text: `${nowBlock.label} until the next block.` };
   if (nowBlock) return { ...base, state: "free", block: nowBlock, text: "Free time. Nothing scheduled right now." };
-  return { ...base, state: "off", block: null, text: minutes < 360 ? "Rest. The day starts at 6:00 AM." : "Nothing scheduled." };
+  return { ...base, state: "off", block: null, text: minutes < 390 ? "Sleep. The day starts at 6:30 AM." : "Nothing scheduled." };
 }
 
 /**
