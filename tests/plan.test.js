@@ -64,6 +64,10 @@ test("today: the block that is on now, its goal, and what needs attention", () =
   assert.equal(t.now.loggedToday, false);
   assert.equal(t.nextGoalBlock.category, "PF1"); // block 2 after lunch
   assert.equal(t.attention.filter((a) => a.kind === "missing").length, 4);
+  // Wednesday: the anchors plus PF2 and PC1; P2 and PC2 are Tuesday and Thursday.
+  assert.deepEqual(t.goals.filter((g) => g.scheduledToday).map((g) => g.category).sort(), ["P1", "PC1", "PF1", "PF2"]);
+  assert.equal(t.goals.find((g) => g.category === "P2").days, "Tue, Thu");
+  assert.equal(t.goals.find((g) => g.category === "PF1").days, "Every weekday");
   assert.ok(!t.attention.some((a) => a.kind === "ceiling"));
   assert.ok(t.quote.length > 10);
 });
@@ -73,6 +77,7 @@ test("Sunday asks for the review until it's saved; Saturday is free", () => {
   assert.equal(sat.dayType, "saturday");
   assert.ok(!sat.attention.some((a) => a.kind === "review"));
   assert.equal(sat.focus.state, "free");
+  assert.ok(!sat.goals.some((g) => g.scheduledToday), "no goal blocks on Saturday");
   const at = new Date("2026-11-08T19:00:00Z"); // Sunday 2 p.m. New York
   const t = plan.buildToday({ goals: [], logs: [], at, tz: "America/New_York" });
   assert.equal(t.dayType, "weekend");
