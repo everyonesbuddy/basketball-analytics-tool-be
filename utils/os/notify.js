@@ -21,9 +21,9 @@ const DEFAULTS = {
   meals: true,
   gifts: true,
   events: true,
-  briefTime: "06:00",
-  quietStart: "23:00",
-  quietEnd: "06:00",
+  briefTime: "06:30",
+  quietStart: "23:30",
+  quietEnd: "06:30",
   dailyCap: 12,
 };
 
@@ -68,8 +68,10 @@ function dueNotifications({ today, minutes, raw = {}, dinner = null, settings = 
     for (const g of raw.gifts || []) if (g.kind === "date" && g.days === 0) extras.push(g.text);
     for (const e of raw.shows || []) if (e.kind === "event" && /today/.test(e.text)) extras.push(e.text);
     const body =
-      today.dayType === "weekend"
-        ? ["Weekend: free time, weekly review at 2:00 PM.", ...extras].join("\n")
+      today.dayType === "saturday"
+        ? ["Saturday: unstructured, no goal blocks. Rest or do a bonus session if you feel like it.", ...extras].join("\n")
+        : today.dayType === "weekend"
+        ? ["Sunday: free time, weekly review at 2:00 PM.", ...extras].join("\n")
         : [first ? `First up ${clock(first.start)}: ${first.goalTitle}` : "No goal blocks set yet.", ...extras].join("\n");
     add({ key: `brief:${date}`, kind: "brief", title: `Good morning. ${LONG_DAY[today.weekday] || today.weekday}'s plan`, body });
   }

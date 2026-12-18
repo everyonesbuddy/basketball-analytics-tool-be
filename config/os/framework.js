@@ -6,59 +6,66 @@
 
 // One active goal per category. Window length in months.
 const CATEGORIES = [
-  { key: "P1", name: "Physical 1", group: "Physical", months: 1, about: "Health, fitness, energy, body, discipline" },
-  { key: "P2", name: "Physical 2", group: "Physical", months: 1, about: "Secondary fitness or health goal" },
-  { key: "PF1", name: "Professional/Financial 1", group: "Professional/Financial", months: 6, about: "Primary career, business or income" },
-  { key: "PF2", name: "Professional/Financial 2", group: "Professional/Financial", months: 3, about: "Secondary business, venture or project" },
-  { key: "PC1", name: "Personal/Creative 1", group: "Personal/Creative", months: 1, about: "Creativity, learning, identity, hobbies" },
-  { key: "PC2", name: "Personal/Creative 2", group: "Personal/Creative", months: 1, about: "Secondary creative or personal project" },
+  { key: "P1", name: "Physical 1", group: "Physical", months: 1, about: "Core health, fitness, strength, conditioning and daily energy. Daily anchor, every weekday." },
+  { key: "P2", name: "Physical 2", group: "Physical", months: 1, about: "Sport-specific skill, athletics or active play (basketball training or runs). Tuesday and Thursday." },
+  { key: "PF1", name: "Professional/Financial 1", group: "Professional/Financial", months: 6, about: "Primary career, main business or core income engine. Daily anchor, every weekday." },
+  { key: "PF2", name: "Professional/Financial 2", group: "Professional/Financial", months: 3, about: "Side hustle, secondary venture or high-leverage financial project. Monday, Wednesday and Friday." },
+  { key: "PC1", name: "Personal/Creative 1", group: "Personal/Creative", months: 1, about: "Primary creative output, learning or skill mastery. Monday, Wednesday and Friday." },
+  { key: "PC2", name: "Personal/Creative 2", group: "Personal/Creative", months: 1, about: "Secondary hobby, personal exploration or creative experiment. Tuesday and Thursday." },
 ];
 
 // A block's `goal` is the category it's for; blocks without one are rest, prep or breaks.
+// The day runs 6:30 AM to 11:30 PM; sleep is 11:30 PM to 6:30 AM.
+const MORNING = [
+  { start: "06:30", end: "06:40", label: "Wake & prime", note: "Hydrate, no phone, confirm today's active obstacles" },
+  { start: "06:40", end: "07:25", label: "Physical 1", goal: "P1", note: "Daily anchor: primary fitness and health" },
+  { start: "07:25", end: "08:30", label: "Morning prep & fuel", note: "Shower, breakfast, unhurried transition" },
+  { start: "08:30", end: "12:00", label: "Professional/Financial 1, block 1", goal: "PF1", note: "Daily anchor: primary career or business" },
+  { start: "12:00", end: "13:00", label: "Midday reset", note: "Lunch and a screen-free walk or rest" },
+];
+const EVENING = [
+  { start: "17:00", end: "19:00", label: "Life & recovery buffer", note: "Dinner, errands, family and friends. No scheduled work" },
+];
+const NIGHT = [
+  { start: "20:15", end: "23:15", label: "Free time", note: "Relax, read, socialize, decompress without guilt" },
+  { start: "23:15", end: "23:30", label: "Daily victory log", note: "Check off finished goal blocks and note cleared obstacles" },
+  { start: "23:30", end: "24:00", label: "Sleep", note: "7 hours, so fatigue never becomes an obstacle" },
+];
+
 const SCHEDULES = {
   v1: {
     name: "Monday, Wednesday, Friday",
     blocks: [
-      { start: "06:00", end: "06:15", label: "Wake up & prep" },
-      { start: "06:15", end: "07:00", label: "Physical goal 1", goal: "P1" },
-      { start: "07:00", end: "08:30", label: "Morning preparation" },
-      { start: "08:30", end: "12:00", label: "Professional/Financial 1, block 1", goal: "PF1" },
-      { start: "12:00", end: "12:30", label: "Break" },
-      { start: "12:30", end: "15:00", label: "Professional/Financial 1, block 2", goal: "PF1" },
-      { start: "15:00", end: "17:30", label: "Professional/Financial 2", goal: "PF2" },
-      { start: "17:30", end: "18:30", label: "Break" },
-      { start: "18:30", end: "20:00", label: "Physical goal 2", goal: "P2" },
-      { start: "20:00", end: "21:00", label: "Rest & evening break" },
-      { start: "21:00", end: "21:45", label: "Personal/Creative goal 1", goal: "PC1" },
-      { start: "21:45", end: "22:15", label: "Break" },
-      { start: "22:15", end: "23:00", label: "Personal/Creative goal 2", goal: "PC2" },
-      { start: "23:00", end: "24:00", label: "Rest & reflection" },
+      ...MORNING,
+      { start: "13:00", end: "15:00", label: "Professional/Financial 1, block 2", goal: "PF1", note: "Daily anchor: primary career or business" },
+      { start: "15:00", end: "17:00", label: "Professional/Financial 2", goal: "PF2", note: "Side hustle or secondary venture" },
+      ...EVENING,
+      { start: "19:00", end: "20:15", label: "Personal/Creative 1", goal: "PC1", note: "Primary creative work or learning" },
+      ...NIGHT,
     ],
   },
   v2: {
     name: "Tuesday, Thursday",
     blocks: [
-      { start: "06:00", end: "06:15", label: "Wake up & prep" },
-      { start: "06:15", end: "07:00", label: "Physical goal 1", goal: "P1" },
-      { start: "07:00", end: "08:30", label: "Morning preparation" },
-      { start: "08:30", end: "11:00", label: "Professional/Financial 2", goal: "PF2" },
-      { start: "11:00", end: "12:00", label: "Professional/Financial 1, block 1", goal: "PF1" },
-      { start: "12:00", end: "12:30", label: "Break" },
-      { start: "12:30", end: "17:30", label: "Professional/Financial 1, block 2", goal: "PF1" },
-      { start: "17:30", end: "18:30", label: "Rest & evening break" },
-      { start: "18:30", end: "19:15", label: "Personal/Creative goal 1", goal: "PC1" },
-      { start: "19:15", end: "21:00", label: "Break" },
-      { start: "21:00", end: "22:30", label: "Physical goal 2", goal: "P2" },
-      { start: "22:30", end: "22:45", label: "Break" },
-      { start: "22:45", end: "23:30", label: "Personal/Creative goal 2", goal: "PC2" },
-      { start: "23:30", end: "24:00", label: "Rest & reflection" },
+      ...MORNING,
+      { start: "13:00", end: "15:30", label: "Professional/Financial 1, block 2", goal: "PF1", note: "Daily anchor: primary career or business" },
+      { start: "15:30", end: "17:00", label: "Physical 2", goal: "P2", note: "Sport or basketball (or swap to 7:00 to 8:30 PM for an evening run)" },
+      ...EVENING,
+      { start: "19:00", end: "20:15", label: "Personal/Creative 2", goal: "PC2", note: "Secondary hobby or project" },
+      ...NIGHT,
+    ],
+  },
+  saturday: {
+    name: "Saturday",
+    blocks: [
+      { start: "06:30", end: "24:00", label: "Free time", note: "Unstructured: rest, socialize, or an optional bonus session just because you want to" },
     ],
   },
   weekend: {
-    name: "Saturday, Sunday",
+    name: "Sunday",
     blocks: [
-      { start: "06:00", end: "14:00", label: "Free time" },
-      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true },
+      { start: "06:30", end: "14:00", label: "Free time" },
+      { start: "14:00", end: "14:30", label: "Weekly goal review", review: true, note: "Goal block consistency, pacing and ceiling check, windows ending this week" },
       { start: "14:30", end: "24:00", label: "Free time" },
     ],
   },
