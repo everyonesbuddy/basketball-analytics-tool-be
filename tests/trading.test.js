@@ -288,3 +288,40 @@ test("targets stay within about 4 daily ranges, and a poor history pulls the sco
   assert.ok(bad < 60, "the COIN case (1 of 6) no longer scores in the 70s");
   assert.ok(good >= 80);
 });
+
+// ── Account sizes ────────────────────────────────────────────────────
+const tiers = require("../utils/os/accountTiers");
+
+test("account sizes: small, medium and big, each with a price range and contract budget", () => {
+  assert.deepEqual(tiers.TIER_KEYS, ["small", "medium", "big"]);
+  const small = tiers.tierFor("small");
+  assert.equal(small.shareMax, 25);
+  assert.equal(small.maxContract, 50);
+  assert.equal(tiers.tierFor("big").shareMax, null);
+  assert.equal(tiers.tierFor("nope"), null);
+  // The screen's list leaves out the watchlists.
+  assert.equal(tiers.tierList()[0].stocks, undefined);
+});
+
+test("account sizes: share price ranges", () => {
+  const small = tiers.tierFor("small");
+  assert.equal(tiers.priceFits(small, 12), true);
+  assert.equal(tiers.priceFits(small, 25), true);
+  assert.equal(tiers.priceFits(small, 180), false);
+  assert.equal(tiers.priceFits(small, 0.4), false);
+  assert.equal(tiers.priceFits(tiers.tierFor("big"), 900), true);
+  // No size picked: everything fits.
+  assert.equal(tiers.priceFits(null, 900), true);
+  assert.match(tiers.outOfRange(small, 180.456), /\$180\.46 a share is over the small account range \(up to \$25\)/);
+  assert.match(tiers.outOfRange(small, 0.4), /under \$1/);
+  assert.equal(tiers.outOfRange(small, 10), null);
+});
+
+test("account sizes: every size has watchlists to start from", () => {
+  for (const k of tiers.TIER_KEYS) {
+    const t = tiers.tierFor(k);
+    assert.ok(t.stocks.length >= 15, k);
+    assert.ok(t.crypto.every((c) => /-USD$/.test(c)), k);
+    assert.ok(t.weeklyRisk > 0 && t.maxContract > 0, k);
+  }
+});
