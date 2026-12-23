@@ -532,6 +532,34 @@ function atmCost(price, chains, { now = new Date(), r = 0.04 } = {}) {
   return rest;
 }
 
+/**
+ * The cheapest call worth trading: 7 to 60 days out, delta 0.15 to 0.6
+ * (not a lottery ticket), at least 50 open, a spread under 30%. Used to
+ * check a symbol has options an account size can afford.
+ */
+function cheapestUseful(price, chains, { now = new Date(), r = 0.04 } = {}) {
+  let best = null;
+  for (const chain of chains || []) {
+    const exp = new Date(chain.expiration ?? chain.expirationDate);
+    const days = (exp - now) / DAY_MS;
+    if (!(days >= 7 && days <= 60)) continue;
+    for (const c of chain.calls || []) {
+      const bid = Number(c.bid) || 0;
+      const ask = Number(c.ask) || 0;
+      const iv = Number(c.impliedVolatility) || 0;
+      if (!(bid > 0 && ask > 0 && iv > 0.01)) continue;
+      if ((Number(c.openInterest) || 0) < 50) continue;
+      const mid = (bid + ask) / 2;
+      if ((ask - bid) / mid > 0.3) continue;
+      const { delta } = blackScholes({ S: price, K: c.strike, T: days / 365, sigma: iv, r, type: "call" });
+      if (delta < 0.15 || delta > 0.6) continue;
+      const cost = round(mid * 100, 0);
+      if (!best || cost < best.cost) best = { cost, strike: c.strike, expiration: exp.toISOString().slice(0, 10), delta: round(delta, 2) };
+    }
+  }
+  return best;
+}
+
 // ── Sizing and the record ──────────────────────────────────────────────
 
 /**
@@ -589,4 +617,4 @@ function record(plays) {
   return { all: group(closed), byBase, byKind, open: plays.filter((p) => p.status === "open").length };
 }
 
-module.exports = { BASES, DEFAULT_SPLIT, LADDER, MAX_TARGET_ATR, scoreFor, baseFor, setupsAt, levels, planFor, history, ideasFor, normCdf, blackScholes, optionLadder, symbolFit, atmCost, sizeFor, returnPct, checkPlay, record };
+module.exports = { BASES, DEFAULT_SPLIT, LADDER, MAX_TARGET_ATR, scoreFor, baseFor, setupsAt, levels, planFor, history, ideasFor, normCdf, blackScholes, optionLadder, symbolFit, atmCost, cheapestUseful, sizeFor, returnPct, checkPlay, record };
