@@ -18,6 +18,9 @@ const settingsSchema = new mongoose.Schema(
     minScore: { type: Number, min: 0, max: 100, default: 45 }, // ideas below this aren't shown or sent
     maxContract: { type: Number, min: 0, max: 100000, default: null }, // $ per option contract you'll pay; null = no limit
     alerts: { type: Boolean, default: true },
+    // small | medium | big (utils/os/accountTiers.js): the share price range and
+    // contract budget ideas are kept to. null = not picked, no range.
+    accountSize: { type: String, enum: ["small", "medium", "big", null], default: null },
   },
   { timestamps: true },
 );

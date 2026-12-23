@@ -9,6 +9,7 @@ const { TradingSettings, TradeScan, TradePlay } = require("../models/tradingMode
 const T = require("../utils/os/trading");
 const market = require("../services/os/market");
 const plan = require("../utils/os/plan");
+const tiers = require("../utils/os/accountTiers");
 
 const fail = (res, status, message) => res.status(status).json({ success: false, error: { message } });
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
@@ -20,9 +21,14 @@ const DISCLAIMER = "Ideas from price patterns and their history, not financial a
 
 async function settingsFor(owner) {
   const s = (await TradingSettings.findOne({ owner }).lean()) || {};
+  const tier = tiers.tierFor(s.accountSize);
   return {
-    stocks: s.stocks?.length ? s.stocks : DEFAULT_STOCKS,
-    crypto: s.crypto?.length ? s.crypto : DEFAULT_CRYPTO,
+    // No size picked yet: the original lists, no price range.
+    accountSize: tier ? tier.key : null,
+    shareMin: tier ? tier.shareMin : null,
+    shareMax: tier ? tier.shareMax : null,
+    stocks: s.stocks?.length ? s.stocks : tier ? tier.stocks : DEFAULT_STOCKS,
+    crypto: s.crypto?.length ? s.crypto : tier ? tier.crypto : DEFAULT_CRYPTO,
     weeklyRisk: s.weeklyRisk ?? 200,
     split: { ...T.DEFAULT_SPLIT, ...(s.split || {}) },
     minScore: s.minScore ?? 45,
@@ -47,10 +53,16 @@ async function scan(owner, { kinds = ["stock", "crypto"], now = new Date() } = {
   for (const [symbol, kind] of list) {
     try {
       const candles = await market.dailyCandles(symbol);
+      // Outside your account size's share price range: skip it, and say why.
+      const tooPricey = kind === "stock" ? tiers.outOfRange(tiers.tierFor(s.accountSize), candles[candles.length - 1]?.close) : null;
+      if (tooPricey) {
+        skipped.push({ symbol, why: tooPricey });
+        continue;
+      }
       for (const idea of T.ideasFor(symbol, candles, { kind })) {
         if (kind === "stock") {
           try {
-            idea.options = T.optionLadder(idea, await market.optionChains(symbol), { now, maxCost: s.maxContract }).map((o) => ({ ...o, size: T.sizeFor({ base: o.base, kind: "option", premium: o.mid, lossPct: o.lossPct }, s) }));
+            idea.options = fitOptions(T.optionLadder(idea, await market.optionChains(symbol), { now, maxCost: s.maxContract }), s);
           } catch (err) {
             idea.options = [];
             idea.optionsError = "Couldn't load the option chain.";
@@ -95,6 +107,15 @@ async function refreshPlays(owner, now = new Date()) {
   return events;
 }
 
+/**
+ * Size each option, and with an account size picked, drop contracts over
+ * its budget (a small account shouldn't be shown a $900 contract).
+ */
+function fitOptions(ladder, s) {
+  const list = s.accountSize && s.maxContract ? ladder.filter((o) => !o.overBudget) : ladder;
+  return list.map((o) => ({ ...o, size: T.sizeFor({ base: o.base, kind: "option", premium: o.mid, lossPct: o.lossPct }, s) }));
+}
+
 const playView = (p) => ({ ...p, returnPct: T.returnPct(p) === null ? null : Math.round(T.returnPct(p) * 10) / 10 });
 
 // ── Routes ─────────────────────────────────────────────────────────────
@@ -107,6 +128,7 @@ exports.overview = async (req, res) => {
   res.json({
     success: true,
     settings: s,
+    accountSizes: tiers.tierList(),
     bases: T.BASES,
     scan: { at: scanDoc?.at || null, lastStockScan: scanDoc?.lastStockScan || null, lastCryptoScan: scanDoc?.lastCryptoScan || null, skipped: scanDoc?.skipped || [], hidden: (scanDoc?.ideas || []).length - ideas.length },
     ideas,
@@ -139,11 +161,12 @@ exports.lookup = async (req, res) => {
   const s = await settingsFor(req.user.id);
   const ideas = T.ideasFor(symbol, candles, { kind });
   for (const idea of ideas) {
-    if (kind === "stock") idea.options = T.optionLadder(idea, await market.optionChains(symbol).catch(() => []), { maxCost: s.maxContract }).map((o) => ({ ...o, size: T.sizeFor({ base: o.base, kind: "option", premium: o.mid, lossPct: o.lossPct }, s) }));
+    if (kind === "stock") idea.options = fitOptions(T.optionLadder(idea, await market.optionChains(symbol).catch(() => []), { maxCost: s.maxContract }), s);
     if (!idea.optionsOnly) idea.size = T.sizeFor({ base: idea.base, kind, entry: idea.entry, stop: idea.stop }, s);
   }
   const last = candles[candles.length - 1];
-  res.json({ success: true, symbol, kind, price: last.close, asOf: last.date, ideas, candles: candles.slice(-120) });
+  const outside = kind === "stock" ? tiers.outOfRange(tiers.tierFor(s.accountSize), last.close) : null;
+  res.json({ success: true, symbol, kind, price: last.close, asOf: last.date, outside, ideas, candles: candles.slice(-120) });
 };
 
 /**
@@ -256,15 +279,18 @@ exports.discover = async (req, res) => {
   const kind = req.query.kind === "crypto" ? "crypto" : "stock";
   const s = await settingsFor(req.user.id);
   const have = new Set(kind === "crypto" ? s.crypto : s.stocks);
-  const maxPrice = Math.max(1, Math.min(10000, Number(req.query.maxPrice) || 50));
+  const tier = tiers.tierFor(s.accountSize);
+  // Your account size's range, unless the screen asks for another top price.
+  const maxPrice = Math.max(1, Math.min(10000, Number(req.query.maxPrice) || tier?.shareMax || (tier ? 10000 : 50)));
+  const minPrice = tier?.shareMin ?? 2;
   let candidates;
   if (kind === "crypto") candidates = CRYPTO_CANDIDATES.map((symbol) => ({ symbol }));
   else {
     const actives = await market.mostActive(100).catch(() => []);
     const seen = new Set();
-    candidates = [...actives.map((a) => a.symbol), ...STOCK_CANDIDATES].filter((x) => x && /^[A-Z.]{1,6}$/.test(x) && !seen.has(x) && seen.add(x)).map((symbol) => ({ symbol }));
+    candidates = [...(tier ? tier.stocks : []), ...actives.map((a) => a.symbol), ...STOCK_CANDIDATES].filter((x) => x && /^[A-Z.]{1,6}$/.test(x) && !seen.has(x) && seen.add(x)).map((symbol) => ({ symbol }));
     const q = await market.quotes(candidates.map((c) => c.symbol)).catch(() => ({}));
-    candidates = candidates.filter((c) => q[c.symbol]?.price && q[c.symbol].price <= maxPrice && q[c.symbol].price >= 2).slice(0, 24);
+    candidates = candidates.filter((c) => q[c.symbol]?.price && q[c.symbol].price <= maxPrice && q[c.symbol].price >= minPrice).slice(0, 24);
   }
   const rows = await pool(candidates, 6, async ({ symbol }) => {
     const candles = await market.dailyCandles(symbol);
@@ -282,16 +308,32 @@ exports.discover = async (req, res) => {
     success: true,
     kind,
     maxPrice: kind === "stock" ? maxPrice : null,
+    minPrice: kind === "stock" ? minPrice : null,
+    accountSize: s.accountSize,
     maxContract: s.maxContract,
     rows,
     note: "Ranked by how our setups did on each symbol over the last two years: the average result per trade, then how often they hit the target. Past fit, not a promise.",
   });
 };
 
-/** PATCH /trading/settings { stocks?, crypto?, weeklyRisk?, split?, minScore?, alerts?, maxContract? } */
+/** PATCH /trading/settings { accountSize?, useDefaults?, stocks?, crypto?, weeklyRisk?, split?, minScore?, alerts?, maxContract? } */
 exports.updateSettings = async (req, res) => {
   const b = req.body || {};
   const set = {};
+  // Account size. With useDefaults, also switch to its watchlists, contract
+  // budget and weekly risk (the screen asks first); other fields sent in the
+  // same call still win.
+  if (b.accountSize !== undefined) {
+    const tier = tiers.tierFor(b.accountSize);
+    if (b.accountSize !== null && !tier) return fail(res, 400, "Pick small, medium or big.");
+    set.accountSize = tier ? tier.key : null;
+    if (tier && b.useDefaults) {
+      set.stocks = tier.stocks;
+      set.crypto = tier.crypto;
+      set.maxContract = tier.maxContract;
+      set.weeklyRisk = tier.weeklyRisk;
+    }
+  }
   if (b.stocks !== undefined) set.stocks = cleanSymbols(b.stocks).filter((x) => !/-USD$/.test(x));
   if (b.crypto !== undefined) set.crypto = cleanSymbols(b.crypto, 30).map((x) => (/-USD$/.test(x) ? x : `${x}-USD`));
   if (b.weeklyRisk !== undefined) set.weeklyRisk = Math.max(0, Math.min(1000000, Number(b.weeklyRisk) || 0));
