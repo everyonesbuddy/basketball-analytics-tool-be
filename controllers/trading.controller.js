@@ -19,16 +19,38 @@ const DEFAULT_STOCKS = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "AMZN", "ME
 const DEFAULT_CRYPTO = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "LTC-USD", "DOGE-USD", "AVAX-USD", "LINK-USD"];
 const DISCLAIMER = "Ideas from price patterns and their history, not financial advice. Options can lose all of what you pay.";
 
+/**
+ * The watchlists. With an account size: the size's fixed list plus the
+ * symbols you added (extras). Before extras existed, a saved list held
+ * everything: what's on it beyond the size's list counts as your extras.
+ * Without a size: your own lists, as before.
+ */
+function listsFor(s, tier) {
+  if (!tier) {
+    const stocks = s.stocks?.length ? s.stocks : DEFAULT_STOCKS;
+    const crypto = s.crypto?.length ? s.crypto : DEFAULT_CRYPTO;
+    return { stocks, crypto, base: null, extras: { stocks: [], crypto: [] } };
+  }
+  const extraStocks = (s.extraStocks ?? (s.stocks || [])).filter((x) => !tier.stocks.includes(x));
+  const extraCrypto = (s.extraCrypto ?? (s.crypto || [])).filter((x) => !tier.crypto.includes(x));
+  return {
+    stocks: [...tier.stocks, ...extraStocks],
+    crypto: [...tier.crypto, ...extraCrypto],
+    base: { stocks: tier.stocks, crypto: tier.crypto },
+    extras: { stocks: extraStocks, crypto: extraCrypto },
+  };
+}
+
 async function settingsFor(owner) {
   const s = (await TradingSettings.findOne({ owner }).lean()) || {};
   const tier = tiers.tierFor(s.accountSize);
+  const lists = listsFor(s, tier);
   return {
     // No size picked yet: the original lists, no price range.
     accountSize: tier ? tier.key : null,
     shareMin: tier ? tier.shareMin : null,
     shareMax: tier ? tier.shareMax : null,
-    stocks: s.stocks?.length ? s.stocks : tier ? tier.stocks : DEFAULT_STOCKS,
-    crypto: s.crypto?.length ? s.crypto : tier ? tier.crypto : DEFAULT_CRYPTO,
+    ...lists,
     weeklyRisk: s.weeklyRisk ?? 200,
     split: { ...T.DEFAULT_SPLIT, ...(s.split || {}) },
     minScore: s.minScore ?? 45,
@@ -316,23 +338,46 @@ exports.discover = async (req, res) => {
   });
 };
 
-/** PATCH /trading/settings { accountSize?, useDefaults?, stocks?, crypto?, weeklyRisk?, split?, minScore?, alerts?, maxContract? } */
+/** PATCH /trading/settings { accountSize?, useDefaults? (contract budget and weekly risk too), stocks? (no size only), crypto?, weeklyRisk?, split?, minScore?, alerts?, maxContract? } */
 exports.updateSettings = async (req, res) => {
   const b = req.body || {};
   const set = {};
   // Account size. With useDefaults, also switch to its watchlists, contract
   // budget and weekly risk (the screen asks first); other fields sent in the
   // same call still win.
+  const before = await settingsFor(req.user.id);
+  let removed = [];
   if (b.accountSize !== undefined) {
     const tier = tiers.tierFor(b.accountSize);
     if (b.accountSize !== null && !tier) return fail(res, 400, "Pick small, medium or big.");
     set.accountSize = tier ? tier.key : null;
-    if (tier && b.useDefaults) {
-      set.stocks = tier.stocks;
-      set.crypto = tier.crypto;
-      set.maxContract = tier.maxContract;
-      set.weeklyRisk = tier.weeklyRisk;
+    if (tier) {
+      // Your added symbols come along, if their price still fits the new size.
+      // From no size, only lists you saved yourself come along (not the defaults).
+      const raw = before.accountSize ? null : (await TradingSettings.findOne({ owner: req.user.id }).lean()) || {};
+      const carry = before.accountSize ? before.extras.stocks : (raw.stocks || []).filter((x) => !tier.stocks.includes(x));
+      const q = carry.length ? await market.quotes(carry).catch(() => ({})) : {};
+      const keep = [];
+      for (const sym of carry.filter((x) => !tier.stocks.includes(x))) {
+        const why = tiers.outOfRange(tier, q[sym]?.price);
+        if (why) removed.push({ symbol: sym, why });
+        else keep.push(sym);
+      }
+      set.extraStocks = keep.slice(0, tiers.MAX_EXTRAS);
+      set.extraCrypto = (before.accountSize ? before.extras.crypto : raw.crypto || []).filter((x) => !tier.crypto.includes(x)).slice(0, tiers.MAX_EXTRAS);
+      if (b.useDefaults) {
+        set.maxContract = tier.maxContract;
+        set.weeklyRisk = tier.weeklyRisk;
+      }
+    } else {
+      // Back to no size: your own lists are everything you had.
+      set.stocks = before.stocks;
+      set.crypto = before.crypto;
     }
+  }
+  const sized = b.accountSize !== undefined ? Boolean(set.accountSize) : Boolean(before.accountSize);
+  if (sized && (b.stocks !== undefined || b.crypto !== undefined)) {
+    return fail(res, 400, "With an account size, the base list is fixed. Add or remove your own symbols one at a time.");
   }
   if (b.stocks !== undefined) set.stocks = cleanSymbols(b.stocks).filter((x) => !/-USD$/.test(x));
   if (b.crypto !== undefined) set.crypto = cleanSymbols(b.crypto, 30).map((x) => (/-USD$/.test(x) ? x : `${x}-USD`));
@@ -347,6 +392,53 @@ exports.updateSettings = async (req, res) => {
     set.split = split;
   }
   await TradingSettings.updateOne({ owner: req.user.id }, { $set: set }, { upsert: true });
+  res.json({ success: true, settings: await settingsFor(req.user.id), removed });
+};
+
+/** Everything watchlistCheck needs to judge a symbol. */
+async function factsFor(symbol, kind) {
+  const candles = await market.dailyCandles(symbol).catch(() => []);
+  const last = candles[candles.length - 1];
+  const facts = { kind, bars: candles.length, price: last?.close, avgVolume: candles.length ? candles.slice(-20).reduce((a, c) => a + (c.volume || 0), 0) / Math.min(20, candles.length) : 0, fit: candles.length >= 120 ? T.symbolFit(candles) : null, cheapest: null };
+  if (kind === "stock" && last) facts.cheapest = T.cheapestUseful(last.close, await market.optionChains(symbol).catch(() => []));
+  return facts;
+}
+
+/**
+ * POST /trading/watchlist { symbol }: add your own symbol next to your
+ * account size's list. It has to pass the size's checks (price range,
+ * daily volume, affordable options, how our setups did on it); if not,
+ * 422 with each check and why.
+ */
+exports.addSymbol = async (req, res) => {
+  const s = await settingsFor(req.user.id);
+  const tier = tiers.tierFor(s.accountSize);
+  if (!tier) return fail(res, 400, "Pick an account size first; without one, edit your lists in Settings.");
+  let symbol = cleanSymbols([req.body?.symbol])[0];
+  if (!symbol) return fail(res, 400, "Which symbol?");
+  const kind = req.body?.kind === "crypto" || /-USD$/.test(symbol) ? "crypto" : "stock";
+  if (kind === "crypto" && !/-USD$/.test(symbol)) symbol = `${symbol}-USD`;
+  const list = kind === "crypto" ? s.crypto : s.stocks;
+  if (list.includes(symbol)) return fail(res, 409, `${symbol} is already on your list.`);
+  const extras = kind === "crypto" ? s.extras.crypto : s.extras.stocks;
+  if (extras.length >= tiers.MAX_EXTRAS) return fail(res, 400, `You can add up to ${tiers.MAX_EXTRAS} of your own. Remove one first.`);
+  const verdict = tiers.watchlistCheck(tier, await factsFor(symbol, kind));
+  if (!verdict.ok) return res.status(422).json({ success: false, symbol, kind, checks: verdict.checks, error: { message: `${symbol} doesn't fit a ${tier.label.toLowerCase()}.` } });
+  await TradingSettings.updateOne({ owner: req.user.id }, { $set: { [kind === "crypto" ? "extraCrypto" : "extraStocks"]: [...extras, symbol] } }, { upsert: true });
+  res.status(201).json({ success: true, symbol, kind, checks: verdict.checks, settings: await settingsFor(req.user.id) });
+};
+
+/** DELETE /trading/watchlist/:symbol: remove one you added (the size's own list stays). */
+exports.removeSymbol = async (req, res) => {
+  const s = await settingsFor(req.user.id);
+  if (!s.accountSize) return fail(res, 400, "Without an account size, edit your lists in Settings.");
+  const symbol = cleanSymbols([req.params.symbol])[0];
+  if (!symbol) return fail(res, 400, "Which symbol?");
+  if (s.base.stocks.includes(symbol) || s.base.crypto.includes(symbol)) return fail(res, 400, `${symbol} is on the ${s.accountSize}-account list, which the app keeps.`);
+  const field = s.extras.crypto.includes(symbol) ? "extraCrypto" : "extraStocks";
+  const now = field === "extraCrypto" ? s.extras.crypto : s.extras.stocks;
+  if (!now.includes(symbol)) return fail(res, 404, `${symbol} isn't on your list.`);
+  await TradingSettings.updateOne({ owner: req.user.id }, { $set: { [field]: now.filter((x) => x !== symbol) } }, { upsert: true });
   res.json({ success: true, settings: await settingsFor(req.user.id) });
 };
 

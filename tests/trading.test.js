@@ -325,3 +325,103 @@ test("account sizes: every size has watchlists to start from", () => {
     assert.ok(t.weeklyRisk > 0 && t.maxContract > 0, k);
   }
 });
+
+test("watchlist check: what a small account can add", () => {
+  const small = tiers.tierFor("small");
+  const good = { kind: "stock", bars: 500, price: 14.2, avgVolume: 9e6, fit: { n: 12, hitRate: 0.55, avgReturnPct: 1.4 }, cheapest: { cost: 32, strike: 15, expiration: "2027-01-15" } };
+  assert.equal(tiers.watchlistCheck(small, good).ok, true);
+
+  const pricey = tiers.watchlistCheck(small, { ...good, price: 240 });
+  assert.equal(pricey.ok, false);
+  assert.match(pricey.checks.find((c) => !c.ok).detail, /over the small account range/);
+
+  const thin = tiers.watchlistCheck(small, { ...good, avgVolume: 120000 });
+  assert.equal(thin.checks.find((c) => !c.ok).label, "Trades enough every day");
+
+  const dearOptions = tiers.watchlistCheck(small, { ...good, cheapest: { cost: 140 } });
+  assert.match(dearOptions.checks.find((c) => !c.ok).detail, /about \$140, over your \$50 budget/);
+
+  const noOptions = tiers.watchlistCheck(small, { ...good, cheapest: null });
+  assert.equal(noOptions.ok, false);
+
+  const loser = tiers.watchlistCheck(small, { ...good, fit: { n: 10, hitRate: 0.2, avgReturnPct: -2.1 } });
+  assert.match(loser.checks.find((c) => !c.ok).detail, /lost 2.1% a trade/);
+
+  // A new listing without two years of prices can't be judged yet.
+  assert.equal(tiers.watchlistCheck(small, { ...good, bars: 40, fit: null }).ok, false);
+
+  // Crypto: history (and setups) only; any coin fits any size.
+  assert.equal(tiers.watchlistCheck(small, { kind: "crypto", bars: 700, price: 60000, fit: null }).ok, true);
+});
+
+test("cheapestUseful: the cheapest call that isn't a lottery ticket", () => {
+  const now = new Date("2026-12-01T15:00:00Z");
+  const exp = new Date("2026-12-31T21:00:00Z");
+  const call = (strike, bid, ask, iv = 0.6, oi = 500) => ({ strike, bid, ask, impliedVolatility: iv, openInterest: oi, contractSymbol: `X${strike}` });
+  const chains = [{ expiration: exp, calls: [call(20, 1.0, 1.1), call(23, 0.3, 0.34), call(30, 0.02, 0.04), call(21, 0.6, 0.66, 0.6, 10)], puts: [] }];
+  const c = T.cheapestUseful(20, chains, { now });
+  // Strike 30 is too far out (tiny delta), strike 21 has too few open; strike 23 is the cheapest useful one.
+  assert.equal(c.strike, 23);
+  assert.equal(c.cost, 32);
+  assert.equal(T.cheapestUseful(20, [], { now }), null);
+});
+
+test("watchlist: add checked symbols, keep the base list, carry extras on a size change", async () => {
+  const market = require("../services/os/market");
+  const { TradingSettings } = require("../models/tradingModels");
+  const ctl = require("../controllers/trading.controller");
+  const orig = { dc: market.dailyCandles, oc: market.optionChains, q: market.quotes, sf: TradingSettings.findOne, su: TradingSettings.updateOne };
+  let doc = { accountSize: "small", extraStocks: [] };
+  TradingSettings.findOne = () => ({ lean: async () => doc });
+  TradingSettings.updateOne = async (q, u) => {
+    doc = { ...doc, ...u.$set };
+  };
+  const flat = (price, volume = 2e6) => Array.from({ length: 300 }, (_, i) => ({ date: `d${i}`, open: price, high: price * 1.01, low: price * 0.99, close: price, volume }));
+  const prices = { CHEAP: 12, PRICEY: 300, THIN: 9, NVDA: 180 };
+  market.dailyCandles = async (s) => flat(prices[s] ?? 10, s === "THIN" ? 50000 : 2e6);
+  const exp = new Date(Date.now() + 30 * 86400000);
+  market.optionChains = async () => [{ expiration: exp, calls: [{ strike: 13, bid: 0.3, ask: 0.34, impliedVolatility: 0.6, openInterest: 900 }], puts: [] }];
+  market.quotes = async (list) => Object.fromEntries(list.map((s) => [s, { price: prices[s] ?? 10 }]));
+  const call = async (fn, req) => {
+    const out = { status: 200, body: null };
+    const res = { status: (c) => ((out.status = c), res), json: (b) => ((out.body = b), res) };
+    await fn({ user: { id: "o1" }, body: {}, params: {}, ...req }, res);
+    return out;
+  };
+  try {
+    const ok = await call(ctl.addSymbol, { body: { symbol: "cheap" } });
+    assert.equal(ok.status, 201);
+    assert.deepEqual(doc.extraStocks, ["CHEAP"]);
+    assert.ok(ok.body.settings.stocks.includes("SOFI") && ok.body.settings.stocks.includes("CHEAP"));
+
+    const no = await call(ctl.addSymbol, { body: { symbol: "PRICEY" } });
+    assert.equal(no.status, 422);
+    assert.ok(no.body.checks.some((c) => !c.ok && /over the small account range/.test(c.detail)));
+    const thin = await call(ctl.addSymbol, { body: { symbol: "THIN" } });
+    assert.equal(thin.status, 422);
+    assert.equal((await call(ctl.addSymbol, { body: { symbol: "CHEAP" } })).status, 409);
+
+    // The size's own list can't be removed or replaced.
+    assert.equal((await call(ctl.removeSymbol, { params: { symbol: "SOFI" } })).status, 400);
+    assert.equal((await call(ctl.updateSettings, { body: { stocks: "AAPL" } })).status, 400);
+
+    // Medium: CHEAP comes along (still in range); big doesn't drop it either.
+    const med = await call(ctl.updateSettings, { body: { accountSize: "medium" } });
+    assert.equal(med.status, 200);
+    assert.deepEqual(doc.extraStocks, ["CHEAP"]);
+    // Back to small with a pricey extra: it's removed, with the reason.
+    doc.extraStocks = ["CHEAP", "NVDA"];
+    const back = await call(ctl.updateSettings, { body: { accountSize: "small", useDefaults: true } });
+    assert.deepEqual(doc.extraStocks, ["CHEAP"]);
+    assert.equal(back.body.removed[0].symbol, "NVDA");
+    assert.equal(doc.maxContract, 50);
+
+    const gone = await call(ctl.removeSymbol, { params: { symbol: "CHEAP" } });
+    assert.equal(gone.status, 200);
+    assert.deepEqual(doc.extraStocks, []);
+  } finally {
+    Object.assign(market, { dailyCandles: orig.dc, optionChains: orig.oc, quotes: orig.q });
+    TradingSettings.findOne = orig.sf;
+    TradingSettings.updateOne = orig.su;
+  }
+});

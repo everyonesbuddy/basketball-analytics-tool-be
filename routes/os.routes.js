@@ -55,6 +55,8 @@ router.post("/trading/scan", asyncHandler(tr.scanNow));
 router.get("/trading/symbol/:symbol", asyncHandler(tr.lookup));
 router.get("/trading/discover", asyncHandler(tr.discover));
 router.patch("/trading/settings", asyncHandler(tr.updateSettings));
+router.post("/trading/watchlist", asyncHandler(tr.addSymbol));
+router.delete("/trading/watchlist/:symbol", asyncHandler(tr.removeSymbol));
 router.post("/trading/plays", asyncHandler(tr.addPlay));
 router.post("/trading/plays/refresh", asyncHandler(tr.refresh));
 router.patch("/trading/plays/:id", asyncHandler(tr.updatePlay));

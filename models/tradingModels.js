@@ -21,6 +21,10 @@ const settingsSchema = new mongoose.Schema(
     // small | medium | big (utils/os/accountTiers.js): the share price range and
     // contract budget ideas are kept to. null = not picked, no range.
     accountSize: { type: String, enum: ["small", "medium", "big", null], default: null },
+    // With an account size, the size's own list is fixed (the server keeps
+    // it) and these are the symbols you added, each checked when added.
+    extraStocks: { type: [String], default: undefined },
+    extraCrypto: { type: [String], default: undefined },
   },
   { timestamps: true },
 );

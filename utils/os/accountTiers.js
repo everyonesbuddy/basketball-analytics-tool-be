@@ -67,6 +67,48 @@ function outOfRange(tier, price) {
   return `$${p} a share is under $${tier.shareMin}: too thin to trade.`;
 }
 
+const MIN_HISTORY = 120; // trading days of prices needed to judge a symbol
+const MIN_VOLUME = 500000; // shares a day, so orders fill near the quote
+const MAX_EXTRAS = 20;
+
+/**
+ * Can this symbol go on your list for this account size? Pure: the caller
+ * fetches the facts. Returns { ok, checks: [{ label, ok, detail }] }, every
+ * check listed so the screen can say exactly why.
+ *  facts: { kind, bars, price, avgVolume, fit, cheapest }
+ *  fit: symbolFit() (n, hitRate, avgReturnPct) or null
+ *  cheapest: cheapestUseful() ({ cost, strike, expiration }) or null
+ */
+function watchlistCheck(tier, facts) {
+  const checks = [];
+  const add = (label, ok, detail) => checks.push({ label, ok, detail });
+  const { kind, bars = 0, price, avgVolume, fit, cheapest } = facts;
+  add("Enough price history", bars >= MIN_HISTORY, bars >= MIN_HISTORY ? `${bars} days of prices.` : `Only ${bars} days of prices; it needs ${MIN_HISTORY} to judge it.`);
+  if (kind === "stock") {
+    const outside = outOfRange(tier, price);
+    add("Share price fits your account", !outside, outside || `$${Math.round(price * 100) / 100} a share.`);
+    const vol = Math.round(avgVolume || 0);
+    add("Trades enough every day", vol >= MIN_VOLUME, vol >= MIN_VOLUME ? `About ${vol.toLocaleString("en-US")} shares a day.` : `Only about ${vol.toLocaleString("en-US")} shares a day; it needs ${MIN_VOLUME.toLocaleString("en-US")} so your orders fill near the price.`);
+    if (tier?.maxContract) {
+      const fits = cheapest && cheapest.cost <= tier.maxContract;
+      add(
+        "Has options you can afford",
+        Boolean(fits),
+        !cheapest
+          ? "No option contracts busy enough to trade."
+          : fits
+            ? `Useful contracts from about $${cheapest.cost}.`
+            : `The cheapest useful contract is about $${cheapest.cost}, over your $${tier.maxContract} budget.`,
+      );
+    }
+  }
+  if (fit && fit.n >= 8) {
+    const lost = fit.avgReturnPct !== null && fit.avgReturnPct < 0;
+    add("Our setups have worked on it", !lost, lost ? `Over two years our setups lost ${Math.abs(fit.avgReturnPct)}% a trade on average here (${fit.n} trades).` : `${fit.n} setups in two years, ${fit.avgReturnPct ?? 0}% a trade on average.`);
+  }
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
 /** The public view of each size, for the settings screen. */
 const tierList = () =>
   TIER_KEYS.map((k) => {
@@ -74,4 +116,4 @@ const tierList = () =>
     return rest;
   });
 
-module.exports = { TIERS, TIER_KEYS, tierFor, priceFits, outOfRange, tierList };
+module.exports = { TIERS, TIER_KEYS, MAX_EXTRAS, tierFor, priceFits, outOfRange, watchlistCheck, tierList };
