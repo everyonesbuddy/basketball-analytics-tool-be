@@ -596,6 +596,184 @@ function checkPlay(play, price) {
   return null;
 }
 
+// ── What to do with an open play ───────────────────────────────────────
+
+/** Days from `today` (YYYY-MM-DD) to `date` (YYYY-MM-DD); negative once past. */
+function daysBetween(today, date) {
+  if (!today || !date) return null;
+  const [a, b] = [today, date].map((d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)));
+  return Math.round((b - a) / DAY_MS);
+}
+const addDays = (date, n) => new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** How long a setup usually takes to work (the 20 trading days the history checks), in calendar days. */
+const SETUP_WINDOW_DAYS = 28;
+/** Options are sold, not held to expiration: the plan's last day is this many days before it. */
+const SELL_BEFORE_EXPIRY_DAYS = 3;
+
+/**
+ * Has an open play hit its target or stop? Options also count the stock
+ * reaching the level the plan was built on (underlyingTarget / underlyingStop).
+ */
+function hitFor(play, price, underlyingPrice) {
+  const own = checkPlay(play, price);
+  if (own === "stop") return "stop";
+  if (play.kind === "option" && underlyingPrice) {
+    const up = play.direction !== "down";
+    if (play.underlyingStop && (up ? underlyingPrice <= play.underlyingStop : underlyingPrice >= play.underlyingStop)) return "stop";
+    if (play.underlyingTarget && (up ? underlyingPrice >= play.underlyingTarget : underlyingPrice <= play.underlyingTarget)) return "target";
+  }
+  return own;
+}
+
+/**
+ * Plain-rules advice for an open play: one action (sell now, take the
+ * profit, cut it, hold, keep an eye on it), why, and the last day of the
+ * plan. `today` is the local date (YYYY-MM-DD). Ideas only, like the rest.
+ *
+ * Order matters: a stop beats everything, then expiration, then the target,
+ * then time running out, then where the price sits between stop and target.
+ */
+function adviceFor(play, { today }) {
+  const opt = play.kind === "option" ? play.option || {} : null;
+  const under = (play.underlying || play.symbol || "").replace("-USD", "");
+  const S = play.underlyingPrice ?? null;
+  const price = play.lastPrice ?? null;
+  const ret = returnPct(play);
+  const up = play.direction !== "down";
+  const daysLeft = opt?.expiration ? daysBetween(today, opt.expiration) : null;
+  const opened = play.openedAt ? new Date(play.openedAt).toISOString().slice(0, 10) : today;
+  const daysOpen = daysBetween(opened, today) ?? 0;
+  const windowEnd = addDays(opened, SETUP_WINDOW_DAYS);
+  const exitBy = opt?.expiration ? [addDays(opt.expiration, -SELL_BEFORE_EXPIRY_DAYS), windowEnd].sort()[0] : windowEnd;
+
+  // Where the price sits: 0 = at the stop, 1 = at the target. Options use the stock when we have its levels.
+  const useStock = opt && S && play.underlyingTarget && play.underlyingStop;
+  const [p, tgt, stp] = useStock ? [S, play.underlyingTarget, play.underlyingStop] : [price, play.target, play.stop];
+  const progress = p && tgt && stp && tgt !== stp ? round(Math.max(-0.25, Math.min(1.25, (p - stp) / (tgt - stp))), 2) : null;
+
+  let moneyness = null;
+  let breakeven = null;
+  if (opt && opt.strike) {
+    const call = opt.type !== "put";
+    breakeven = round(call ? opt.strike + play.entryPrice : opt.strike - play.entryPrice, 2);
+    if (S) moneyness = Math.abs(S - opt.strike) / opt.strike < 0.01 ? "at" : (call ? S > opt.strike : S < opt.strike) ? "in" : "out";
+  }
+  const moneyWords = () =>
+    moneyness === "in"
+      ? `It's in the money: ${under} at ${fmt(S)} is ${opt.type === "put" ? "below" : "above"} the ${fmt(opt.strike)} strike.`
+      : moneyness === "out"
+        ? `It's out of the money: ${under} at ${fmt(S)} is ${opt.type === "put" ? "above" : "below"} the ${fmt(opt.strike)} strike.`
+        : moneyness === "at"
+          ? `${under} at ${fmt(S)} is right at the ${fmt(opt.strike)} strike.`
+          : null;
+  const plWords = ret === null ? null : ret >= 0 ? `You're up ${round(ret, 1)}%.` : `You're down ${round(Math.abs(ret), 1)}%.`;
+  const levelWords = () =>
+    useStock
+      ? `Sell when ${under} reaches ${fmt(play.underlyingTarget)}; get out if it ${up ? "falls" : "rises"} to ${fmt(play.underlyingStop)}.`
+      : play.target || play.stop
+        ? `Sell at ${fmt(play.target)}; get out at ${fmt(play.stop)}.`
+        : "Set a target and stop so the desk can tell you when to sell.";
+  const out = (action, urgency, headline, reasons) => ({
+    action,
+    urgency,
+    headline,
+    reasons: reasons.filter(Boolean),
+    exitBy,
+    daysLeft,
+    daysOpen,
+    progress,
+    moneyness,
+    breakeven,
+  });
+
+  if (!price) return out("watch", "none", "Update prices to get advice.", ["There's no current price for this play yet."]);
+
+  if (opt && daysLeft !== null && daysLeft < 0)
+    return out("sell", "now", "Expired: record how it ended.", [
+      moneyness === "in" ? "It finished in the money, so your broker may have exercised it or sold it for you. Check your account, then close it here." : "If it finished out of the money it's worth $0: close it here at 0 as Expired.",
+    ]);
+
+  const hit = hitFor(play, price, S);
+  if (hit === "stop")
+    return out("cut", "now", "Sell: the stop was hit.", [
+      useStock && S ? `${under} is ${fmt(S)}, past the ${fmt(play.underlyingStop)} stop you planned.` : `The price is ${fmt(price)}, past your ${fmt(play.stop)} stop.`,
+      plWords,
+      "Sticking to the stop keeps a small loss from turning into a big one.",
+    ]);
+
+  if (opt && daysLeft === 0)
+    return out("sell", "now", "Expires today: sell before the 4:00 PM ET close.", [
+      moneyWords(),
+      moneyness === "in"
+        ? `If you hold, most brokers exercise it and you'd need about ${fmt(opt.strike * 100, 0)} per contract to ${opt.type === "put" ? "sell" : "buy"} the shares. Selling takes the value as cash.`
+        : "If you hold, it expires worthless. Sell for whatever it's worth now.",
+    ]);
+
+  if (hit === "target") {
+    const big = play.base === "triple" || play.base === "homeRun";
+    return out("take_profit", "now", big ? "Target hit: sell at least half." : "Target hit: take the base and sell.", [
+      useStock && S ? `${under} is ${fmt(S)}, at or past the ${fmt(play.underlyingTarget)} target.` : `The price is ${fmt(price)}, at or past your ${fmt(play.target)} target.`,
+      plWords,
+      big ? "For a triple or home run you can let the rest run: move its stop up to your entry so it can't turn into a loss." : "Singles and doubles are banked, not stretched.",
+    ]);
+  }
+
+  if (opt && daysLeft !== null && daysLeft <= 2)
+    return out("sell", "now", `Sell it: ${daysLeft === 1 ? "1 day" : `${daysLeft} days`} to expiration.`, [
+      "Don't hold an option into expiration: it loses value fastest in the last days.",
+      moneyWords(),
+      plWords,
+    ]);
+
+  if (opt && daysLeft !== null && daysLeft <= 7) {
+    if (ret !== null && ret > 0)
+      return out("take_profit", "soon", "Take the profit this week.", [`Only ${daysLeft} days to expiration and time decay is speeding up.`, plWords, moneyWords()]);
+    if (moneyness === "out")
+      return out("cut", "soon", "Cut it: under a week left and still out of the money.", [moneyWords(), `It needs ${under} ${opt.type === "put" ? "below" : "above"} ${fmt(breakeven)} by ${dayName(opt.expiration)} just to break even.`, plWords]);
+    return out("sell", "soon", "Sell this week: under a week left.", [`The move hasn't reached the target and only ${daysLeft} days remain.`, moneyWords(), plWords]);
+  }
+
+  if (progress !== null && progress >= 0.75)
+    return out("trim", "soon", "Almost at the target: consider selling half.", [
+      `It's ${Math.round(progress * 100)}% of the way from the stop to the target.`,
+      plWords,
+      "Selling half locks in a gain; move the stop on the rest up to your entry.",
+    ]);
+
+  if (daysOpen >= SETUP_WINDOW_DAYS && (progress === null || progress < 0.5))
+    return out("watch", "soon", "The setup's window has passed: consider closing it.", [
+      `It's been open ${daysOpen} days. These setups usually work within about 4 weeks, and this one hasn't.`,
+      plWords,
+      "Closing frees the money for a fresh idea.",
+    ]);
+
+  if (progress !== null && progress <= 0.25)
+    return out("watch", "none", "Close to your stop: keep to the plan.", [
+      levelWords(),
+      plWords,
+      "Don't move the stop further away to avoid taking the loss.",
+    ]);
+
+  return out("hold", "none", opt ? `Hold: on plan, ${daysLeft} days to expiration.` : "Hold: on plan.", [
+    levelWords(),
+    plWords,
+    opt ? `Don't hold it to expiration: sell by ${dayName(exitBy)} at the latest.` : `Review it by ${dayName(exitBy)} if it hasn't moved.`,
+  ]);
+}
+
+/** "Fri, Jan 15" from YYYY-MM-DD, for advice text. */
+function dayName(date) {
+  if (!date) return "–";
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+/** $12.34 (or $1,234 with no cents) for advice text. */
+function fmt(n, d = 2) {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "–";
+  return `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+}
+
 /** The record: hit rate, average return and P/L by base and by kind, from closed plays. */
 function record(plays) {
   const closed = plays.filter((p) => p.status === "closed" && p.exitPrice);
@@ -617,4 +795,4 @@ function record(plays) {
   return { all: group(closed), byBase, byKind, open: plays.filter((p) => p.status === "open").length };
 }
 
-module.exports = { BASES, DEFAULT_SPLIT, LADDER, MAX_TARGET_ATR, scoreFor, baseFor, setupsAt, levels, planFor, history, ideasFor, normCdf, blackScholes, optionLadder, symbolFit, atmCost, cheapestUseful, sizeFor, returnPct, checkPlay, record };
+module.exports = { BASES, DEFAULT_SPLIT, LADDER, MAX_TARGET_ATR, scoreFor, baseFor, setupsAt, levels, planFor, history, ideasFor, normCdf, blackScholes, optionLadder, symbolFit, atmCost, cheapestUseful, sizeFor, returnPct, checkPlay, hitFor, adviceFor, daysBetween, SETUP_WINDOW_DAYS, SELL_BEFORE_EXPIRY_DAYS, record };

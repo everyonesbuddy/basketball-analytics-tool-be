@@ -425,3 +425,75 @@ test("watchlist: add checked symbols, keep the base list, carry extras on a size
     TradingSettings.updateOne = orig.su;
   }
 });
+
+// ── Advice for open plays ──────────────────────────────────────────────
+
+const call = (over = {}) => ({
+  kind: "option",
+  status: "open",
+  symbol: "SOFI270116C00015000",
+  underlying: "SOFI",
+  direction: "up",
+  base: "double",
+  option: { type: "call", strike: 15, expiration: "2027-01-16" },
+  entryPrice: 1.2,
+  qty: 2,
+  target: 1.8,
+  stop: 0.7,
+  underlyingTarget: 17,
+  underlyingStop: 14,
+  openedAt: "2026-12-20T15:00:00Z",
+  lastPrice: 1.3,
+  underlyingPrice: 15.6,
+  ...over,
+});
+
+test("adviceFor: on plan → hold, with a sell-by date before expiration", () => {
+  const a = T.adviceFor(call(), { today: "2026-12-28" });
+  assert.equal(a.action, "hold");
+  assert.equal(a.daysLeft, 19);
+  assert.equal(a.moneyness, "in");
+  assert.equal(a.breakeven, 16.2);
+  assert.equal(a.exitBy, "2027-01-13", "3 days before expiration, inside the 4-week window");
+  assert.match(a.reasons.join(" "), /Sell when SOFI reaches \$17\.00/);
+  assert.match(a.reasons.join(" "), /Don't hold it to expiration/);
+});
+
+test("adviceFor: the stock past its stop → cut now, even if the option price hasn't caught up", () => {
+  const a = T.adviceFor(call({ underlyingPrice: 13.8, lastPrice: 0.9 }), { today: "2026-12-28" });
+  assert.equal(a.action, "cut");
+  assert.equal(a.urgency, "now");
+});
+
+test("adviceFor: target hit → sell a single or double, half of a home run", () => {
+  assert.equal(T.adviceFor(call({ underlyingPrice: 17.2, lastPrice: 2.4 }), { today: "2026-12-28" }).headline, "Target hit: take the base and sell.");
+  assert.equal(T.adviceFor(call({ base: "homeRun", underlyingPrice: 17.2, lastPrice: 2.4 }), { today: "2026-12-28" }).headline, "Target hit: sell at least half.");
+});
+
+test("adviceFor: near expiration", () => {
+  const today = (d) => ({ today: d });
+  assert.equal(T.adviceFor(call(), today("2027-01-16")).headline, "Expires today: sell before the 4:00 PM ET close.");
+  assert.equal(T.adviceFor(call(), today("2027-01-15")).action, "sell");
+  assert.equal(T.adviceFor(call(), today("2027-01-11")).action, "take_profit", "up with under a week left");
+  assert.equal(T.adviceFor(call({ underlyingPrice: 14.6, lastPrice: 1.0 }), today("2027-01-11")).action, "cut", "losing and out of the money");
+  assert.equal(T.adviceFor(call(), today("2027-01-20")).headline, "Expired: record how it ended.");
+});
+
+test("adviceFor: near the target → trim; near the stop → keep to the plan; window passed → consider closing", () => {
+  assert.equal(T.adviceFor(call({ underlyingPrice: 16.4, lastPrice: 1.7 }), { today: "2026-12-28" }).action, "trim");
+  const near = T.adviceFor(call({ underlyingPrice: 14.4, lastPrice: 0.9 }), { today: "2026-12-28" });
+  assert.equal(near.action, "watch");
+  assert.match(near.headline, /Close to your stop/);
+  const shares = { kind: "stock", status: "open", symbol: "F", underlying: "F", direction: "up", base: "single", entryPrice: 10, qty: 50, target: 10.5, stop: 9.6, openedAt: "2026-11-01T15:00:00Z", lastPrice: 9.95 };
+  assert.match(T.adviceFor(shares, { today: "2026-12-28" }).headline, /window has passed/);
+  assert.equal(T.adviceFor({ ...shares, openedAt: "2026-12-20T15:00:00Z" }, { today: "2026-12-28" }).action, "hold");
+});
+
+test("hitFor: options count the stock's levels too; puts the other way", () => {
+  assert.equal(T.hitFor(call(), 1.3, 17.1), "target");
+  assert.equal(T.hitFor(call(), 1.3, 13.9), "stop");
+  assert.equal(T.hitFor(call(), 1.3, 15.5), null);
+  const put = call({ direction: "down", option: { type: "put", strike: 15, expiration: "2027-01-16" }, underlyingTarget: 13, underlyingStop: 16 });
+  assert.equal(T.hitFor(put, 1.3, 12.9), "target");
+  assert.equal(T.hitFor(put, 1.3, 16.2), "stop");
+});

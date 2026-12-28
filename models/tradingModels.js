@@ -72,6 +72,7 @@ const playSchema = new mongoose.Schema(
     exitReason: { type: String, enum: ["target", "stop", "manual", "expired", null], default: null },
     lastPrice: { type: Number, default: null },
     lastCheckedAt: { type: Date, default: null },
+    underlyingPrice: { type: Number, default: null }, // options: the stock's price at the last check
     hit: { type: String, enum: ["target", "stop", null], default: null }, // reached, waiting for you to close it
     notes: { type: String, trim: true, maxlength: 1000, default: "" },
   },
