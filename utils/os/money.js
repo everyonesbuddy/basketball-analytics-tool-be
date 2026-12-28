@@ -67,6 +67,29 @@ function categorize(primary, detailed) {
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const payee = (t) => t.merchant || t.name || "";
 
+// Words banks add around a deposit's real source.
+const NOISE = new Set(["payroll", "ach", "credit", "deposit", "direct", "dep", "ppd", "ccd", "rtp", "web", "online", "electronic", "edi", "pymt", "payment", "des", "indn", "id", "co", "entry", "descr", "orig", "from"]);
+const SUFFIX = /^(llc|inc|corp|corporati|corporation|co|ltd|lp|pllc|company)$/i;
+const tidy = (w) => (w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w);
+/**
+ * A readable name for where income came from: "PAYROLL TARGET CORPORATI 4694
+ * JANE DOE ACH CREDIT" → "Target". Drops bank words, stops at the first
+ * reference code (a word starting with a digit) or company suffix.
+ */
+function sourceName(t) {
+  const raw = String(payee(t) || "").trim();
+  if (!raw) return "Other income";
+  const out = [];
+  for (const w of raw.replace(/[,*#:;/]+/g, " ").split(/\s+/).filter(Boolean)) {
+    if (/^\d/.test(w)) break;
+    if (SUFFIX.test(w) && out.length) break;
+    if (NOISE.has(w.toLowerCase())) continue;
+    out.push(tidy(w));
+    if (out.length === 3) break;
+  }
+  return out.length ? out.join(" ") : raw.slice(0, 30);
+}
+
 /** The rule whose text appears in the merchant or description (longest match wins). */
 function ruleFor(t, rules) {
   const hay = ` ${norm(t.merchant)} ${norm(t.name)} `;
@@ -124,8 +147,10 @@ function monthSummary(txns, month) {
     if (group === "skip") continue;
     if (group === "income") {
       income += -t.amount;
-      const who = payee(t) || "Other income";
-      sources[who] = (sources[who] || 0) + -t.amount;
+      const who = sourceName(t);
+      sources[who] = sources[who] || { amount: 0, count: 0 };
+      sources[who].amount += -t.amount;
+      sources[who].count += 1;
       continue;
     }
     if (group === "savings") {
@@ -144,7 +169,7 @@ function monthSummary(txns, month) {
     net: r2(income - spent - saved),
     byCategory: Object.fromEntries(Object.entries(byCategory).map(([k, v]) => [k, r2(v)])),
     incomeSources: Object.entries(sources)
-      .map(([name, amount]) => ({ name, amount: r2(amount) }))
+      .map(([name, x]) => ({ name, amount: r2(x.amount), count: x.count }))
       .filter((s) => s.amount > 0)
       .sort((a, b) => b.amount - a.amount),
     count,
@@ -236,7 +261,9 @@ function monthPlan({ month, today, summary, hist, budget, pools, uncategorized =
   const due = pools.filter((p) => p.state.dueThisMonth > 0);
   const day = Number(today.slice(8, 10));
   const daysLeft = daysIn(month) - day + 1;
-  const left = expected !== null ? r2(expected - poolMonthly - summary.spent) : null;
+  // Plan on what's expected, or on what's actually come in once that's more.
+  const basis = expected !== null ? Math.max(expected, summary.income) : null;
+  const left = basis !== null ? r2(basis - poolMonthly - summary.spent) : null;
   const items = [];
 
   for (const b of relink) items.push({ kind: "warn", text: `${b} needs you to sign in again before it can sync.` });
@@ -256,7 +283,7 @@ function monthPlan({ month, today, summary, hist, budget, pools, uncategorized =
   if (expected !== null)
     items.push({
       kind: summary.income >= expected ? "done" : "info",
-      text: `Income so far: ${money(summary.income)} of about ${money(expected)} expected${summary.incomeSources.length ? ` (${summary.incomeSources.slice(0, 2).map((s) => s.name).join(", ")})` : ""}.`,
+      text: `Income so far: ${money(summary.income)} of about ${money(expected)} expected${summary.incomeSources.length ? ` (${summary.incomeSources.map((s) => `${s.name}${s.count > 1 ? ` ×${s.count}` : ""} ${money(s.amount)}`).join(", ")})` : ""}.`,
     });
 
   const rentLimit = budget?.limits?.housing;
@@ -269,7 +296,7 @@ function monthPlan({ month, today, summary, hist, budget, pools, uncategorized =
       text:
         left >= 0
           ? `Left to spend this month after your pools: ${money(left)}, about ${money(left / daysLeft)} a day for the next ${daysLeft} days.`
-          : `You've spent ${money(-left)} more than your income after pools this month.`,
+          : `You've spent ${money(-left)} more than ${summary.income > (expected || 0) ? "came in" : "your expected income"}${poolMonthly > 0 ? " after pools" : ""} this month.`,
     });
 
   const limits = budget?.limits || {};
@@ -291,6 +318,7 @@ module.exports = {
   categorize,
   norm,
   payee,
+  sourceName,
   ruleFor,
   categoryOf,
   monthOf,
