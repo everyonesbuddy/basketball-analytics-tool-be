@@ -108,18 +108,23 @@ async function scan(owner, { kinds = ["stock", "crypto"], now = new Date() } = {
   return { ideas, skipped, settings: s };
 }
 
-/** Prices for open plays; marks the ones that reached their target or stop. */
+/** Prices for open plays (and, for options, the stock's); marks the ones that reached their target or stop. */
 async function refreshPlays(owner, now = new Date()) {
   const open = await TradePlay.find({ owner, status: "open" });
   if (!open.length) return [];
-  const q = await market.quotes(open.map((p) => p.symbol)).catch(() => ({}));
+  const symbols = open.flatMap((p) => [p.symbol, p.kind === "option" ? p.underlying : null]);
+  const q = await market.quotes(symbols).catch(() => ({}));
   const events = [];
   for (const p of open) {
     const price = q[p.symbol]?.price;
-    if (!price) continue;
+    if (p.kind === "option" && q[p.underlying]?.price) p.underlyingPrice = q[p.underlying].price;
+    if (!price) {
+      if (p.isModified("underlyingPrice")) await p.save();
+      continue;
+    }
     p.lastPrice = price;
     p.lastCheckedAt = now;
-    const hit = T.checkPlay(p, price);
+    const hit = T.hitFor(p, price, p.kind === "option" ? p.underlyingPrice : null);
     if (hit && p.hit !== hit) {
       p.hit = hit;
       events.push({ play: p, hit, price });
@@ -138,7 +143,12 @@ function fitOptions(ladder, s) {
   return list.map((o) => ({ ...o, size: T.sizeFor({ base: o.base, kind: "option", premium: o.mid, lossPct: o.lossPct }, s) }));
 }
 
-const playView = (p) => ({ ...p, returnPct: T.returnPct(p) === null ? null : Math.round(T.returnPct(p) * 10) / 10 });
+/** A play for the screen: its return so far and, while open, what to do with it. */
+const playView = (p, today = plan.localParts(new Date()).date) => ({
+  ...p,
+  returnPct: T.returnPct(p) === null ? null : Math.round(T.returnPct(p) * 10) / 10,
+  advice: p.status === "open" ? T.adviceFor(p, { today }) : null,
+});
 
 // ── Routes ─────────────────────────────────────────────────────────────
 
@@ -154,7 +164,7 @@ exports.overview = async (req, res) => {
     bases: T.BASES,
     scan: { at: scanDoc?.at || null, lastStockScan: scanDoc?.lastStockScan || null, lastCryptoScan: scanDoc?.lastCryptoScan || null, skipped: scanDoc?.skipped || [], hidden: (scanDoc?.ideas || []).length - ideas.length },
     ideas,
-    plays: plays.map(playView),
+    plays: plays.map((p) => playView(p)),
     record: T.record(plays),
     disclaimer: DISCLAIMER,
   });
