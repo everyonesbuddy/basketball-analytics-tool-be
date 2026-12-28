@@ -534,7 +534,7 @@ async function planContext(owner, { apply = true } = {}) {
   const hist = M.history(txns, month, 13);
   const base = P.baseline(hist, 6);
   const expected = budgetDoc?.income ?? M.expectedIncome(hist) ?? base?.income ?? 0;
-  const rec = P.recommendSplit(base);
+  const rec = P.recommendSplit(base, expected);
   const recSavings = rec ? (rec.savings / 100) * expected : 0;
   const recPools = P.recommendShares(pools, { monthlySavings: recSavings, monthlyNeeds: base?.needs || 0, month });
   const plan = budgetDoc?.plan || {};

@@ -52,7 +52,7 @@ function baseline(hist, n = 6) {
  * because they don't change quickly; wants are capped at 30%; savings get the
  * rest except a 5% cushion, and never less than 10% if wants can give it up.
  */
-function recommendSplit(base) {
+function recommendSplit(base, income = base?.income) {
   if (!base) return null;
   const why = [];
   const needs = Math.min(100, Math.ceil(pct(base.needs, base.income)));
@@ -69,11 +69,11 @@ function recommendSplit(base) {
 
   if (needs <= 50) why.push(`Needs (rent, bills, groceries, loans) take ${needs}% of your income: inside the usual 50% guide.`);
   else why.push(`Needs take ${needs}% of your income, above the usual 50% guide. They're kept as they are here because rent and bills don't change quickly; lowering them is what frees the most.`);
-  if (realWants > wants) why.push(`Wants are at ${realWants}% now; this plan brings them to ${wants}% (about ${money(((realWants - wants) / 100) * base.income)} a month less), mostly from eating out and shopping.`);
+  if (realWants > wants) why.push(`Wants are at ${realWants}% now; this plan brings them to ${wants}% (about ${money(((realWants - wants) / 100) * income)} a month less), mostly from eating out and shopping.`);
   else why.push(`Wants stay at ${wants}%, what you actually spend.`);
   if (savings >= 20) why.push(`Savings go to ${savings}%${savings > 20 ? ", above the usual 20%, because that money is otherwise left unspent in checking" : ""}.`);
-  else why.push(`Savings come to ${savings}%. The usual aim is 20%; you'd get there by trimming needs or wants by ${money(((20 - savings) / 100) * base.income)} a month.`);
-  if (cushion) why.push(`5% (${money(base.income * 0.05)} a month) stays in checking as a cushion for months that run high.`);
+  else why.push(`Savings come to ${savings}%. The usual aim is 20%; you'd get there by trimming needs or wants by ${money(((20 - savings) / 100) * income)} a month.`);
+  if (cushion) why.push(`5% (${money(income * 0.05)} a month) stays in checking as a cushion for months that run high.`);
   return { needs, wants, savings, cushion: 100 - needs - wants - savings, why };
 }
 

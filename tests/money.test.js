@@ -41,7 +41,7 @@ test("monthSummary: income and its sources, spending by category; transfers, sav
   ];
   const s = M.monthSummary(txns, "2026-12");
   assert.equal(s.income, 6250);
-  assert.deepEqual(s.incomeSources.map((x) => x.name), ["Acme Payroll", "Side gig"]);
+  assert.deepEqual(s.incomeSources.map((x) => x.name), ["Acme", "Side gig"]);
   assert.equal(s.spent, 1900);
   assert.deepEqual(s.byCategory, { housing: 1800, groceries: 100 });
   assert.equal(s.saved, 500);
@@ -102,4 +102,13 @@ test("secretBox: tokens round-trip and are not stored readable", () => {
   assert.ok(!sealed.includes("access-production-abc"));
   assert.equal(box.open(sealed), "access-production-abc");
   assert.notEqual(box.seal("x"), box.seal("x"), "a fresh IV each time");
+});
+
+test("sourceName turns bank deposit text into an employer name", () => {
+  const { sourceName } = require("../utils/os/money");
+  assert.equal(sourceName({ name: "PAYROLL PHASE2 TECHNOLOG 2FWU JANE DOE ACH CREDIT" }), "Phase2 Technolog");
+  assert.equal(sourceName({ name: "PAYROLL TARGET CORPORATI 4694 JOHN DOE ACH CREDIT" }), "Target");
+  assert.equal(sourceName({ name: "WiserShifts LLC Dallas RTP CREDIT" }), "WiserShifts");
+  assert.equal(sourceName({ name: "DIRECT DEP ACME INC PPD ID: 123" }), "Acme");
+  assert.equal(sourceName({ merchant: "", name: "" }), "Other income");
 });
