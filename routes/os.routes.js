@@ -161,6 +161,8 @@ router.patch("/money/transactions/:txnId", asyncHandler(mo.updateTransaction));
 router.get("/money/rules", asyncHandler(mo.rules));
 router.delete("/money/rules/:id", asyncHandler(mo.removeRule));
 router.put("/money/budget", asyncHandler(mo.saveBudget));
+router.get("/money/plan", asyncHandler(mo.plan));
+router.put("/money/plan", asyncHandler(mo.savePlan));
 router.post("/money/pools", asyncHandler(mo.createPool));
 router.post("/money/pools/starter", asyncHandler(mo.starterPools));
 router.post("/money/pools/fund", asyncHandler(mo.fundPools));

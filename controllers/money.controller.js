@@ -7,6 +7,7 @@ const mongoose = require("mongoose");
 const plaid = require("../services/os/plaid");
 const box = require("../utils/os/secretBox");
 const M = require("../utils/os/money");
+const P = require("../utils/os/moneyPlan");
 const { localParts } = require("../utils/os/plan");
 const { BankItem, BankAccount, BankTxn, MoneyRule, MoneyBudget, SavingsPool, PoolEntry } = require("../models/moneyModels");
 
@@ -169,6 +170,7 @@ async function syncItem(itemDocId) {
     item.error = "";
     item.lastSyncedAt = new Date();
     await item.save();
+    await autoFund(owner).catch((err) => console.error("money autoFund", err.message));
     return { added: ch.added.length, modified: ch.modified.length, removed: gone.length };
   } catch (err) {
     if (err instanceof plaid.PlaidError) {
@@ -255,6 +257,9 @@ function balances(accounts) {
 exports.overview = async (req, res) => {
   const owner = req.user.id;
   const month = okMonth(req.query.month);
+  await autoFund(owner).catch((err) => console.error("money autoFund", err.message));
+  // A plan in force sets each pool's monthly amount (the recommendation moves as pools fill).
+  if ((await MoneyBudget.findOne({ owner }).select("plan").lean())?.plan?.mode) await planContext(owner);
   const from = `${M.addMonths(month, -11)}-01`;
   const [txns, budgetDoc, pools, accounts, items] = await Promise.all([
     visibleTxns(owner, from),
@@ -268,7 +273,7 @@ exports.overview = async (req, res) => {
   const budget = { income: budgetDoc?.income ?? null, limits: budgetDoc?.limits || {} };
   const uncategorized = txns.filter((t) => M.monthOf(t.date) === month && t.category === "other" && !t.pool).length;
   const isNow = month === thisMonth();
-  const plan = M.monthPlan({ month, today: isNow ? today() : `${month}-${String(M.daysIn(month)).padStart(2, "0")}`, summary, hist, budget, pools, uncategorized, relink: items.filter((i) => i.status === "relink").map((i) => i.institution || "A bank") });
+  const plan = M.monthPlan({ month, today: isNow ? today() : `${month}-${String(M.daysIn(month)).padStart(2, "0")}`, summary, hist, budget, pools, uncategorized, relink: items.filter((i) => i.status === "relink").map((i) => i.institution || "A bank"), autoFund: !!budgetDoc?.plan?.autoFund });
   const bal = balances(accounts);
   const poolTotal = Math.round(pools.reduce((s, p) => s + p.state.balance, 0) * 100) / 100;
   // Average of the last 3 full months, for the budget table.
@@ -292,6 +297,8 @@ exports.overview = async (req, res) => {
     unassigned: Math.round((bal.savings - poolTotal) * 100) / 100,
     history: hist.map((h) => ({ month: h.month, label: M.monthLabel(h.month), income: h.income, spent: h.spent, saved: h.saved, fromPools: h.fromPools, net: h.net, byCategory: h.byCategory, incomeSources: h.incomeSources.slice(0, 5) })),
     hasBanks: items.length > 0,
+    autoFund: !!budgetDoc?.plan?.autoFund,
+    planMode: budgetDoc?.plan?.mode || "",
   });
 };
 
@@ -352,7 +359,7 @@ exports.updateTransaction = async (req, res) => {
   }
   if (b.note !== undefined) t.note = str(b.note, 200);
   if (b.pool !== undefined) {
-    await PoolEntry.deleteMany({ owner, txnId: t.txnId });
+    await PoolEntry.deleteMany({ owner, txnId: t.txnId, kind: "spend" });
     if (b.pool) {
       if (!isId(b.pool) || !(await SavingsPool.exists({ _id: b.pool, owner }))) return fail(res, 400, "Pick one of your pools");
       t.pool = b.pool;
@@ -514,5 +521,141 @@ exports.removeEntry = async (req, res) => {
   return res.json({ success: true });
 };
 
+// ── Plan: suggested split, your own percentages, auto-funding ─────────────
+
+/**
+ * Everything the plan needs: your real pattern, the recommendation, your
+ * saved plan, and the split that's in force. When a plan is in force, each
+ * pool's monthly amount is set from it.
+ */
+async function planContext(owner, { apply = true } = {}) {
+  const month = thisMonth();
+  const [txns, budgetDoc, pools] = await Promise.all([visibleTxns(owner, `${M.addMonths(month, -12)}-01`), MoneyBudget.findOne({ owner }).lean(), poolsWithState(owner, month)]);
+  const hist = M.history(txns, month, 13);
+  const base = P.baseline(hist, 6);
+  const expected = budgetDoc?.income ?? M.expectedIncome(hist) ?? base?.income ?? 0;
+  const rec = P.recommendSplit(base);
+  const recSavings = rec ? (rec.savings / 100) * expected : 0;
+  const recPools = P.recommendShares(pools, { monthlySavings: recSavings, monthlyNeeds: base?.needs || 0, month });
+  const plan = budgetDoc?.plan || {};
+  const mode = plan.mode || "";
+  const customSplit = plan.split && ["needs", "wants", "savings"].every((k) => typeof plan.split[k] === "number") ? plan.split : null;
+  const split = mode === "custom" && customSplit ? customSplit : mode === "recommended" && rec ? { needs: rec.needs, wants: rec.wants, savings: rec.savings } : null;
+  const shares = mode === "custom" && plan.shares ? P.cleanShares(plan.shares, pools) : mode === "recommended" ? recPools.shares : null;
+  const monthlySavings = split ? Math.round((split.savings / 100) * expected) : null;
+  const monthly = split && shares ? P.splitAmount(monthlySavings, shares) : null;
+  if (apply && monthly) {
+    for (const p of pools) {
+      const want = Math.round(monthly[String(p._id)] || 0);
+      if (want !== Math.round(p.monthly || 0)) {
+        await SavingsPool.updateOne({ _id: p._id, owner }, { $set: { monthly: want } });
+        p.monthly = want;
+        p.state = M.poolState(p, await PoolEntry.find({ owner, pool: p._id }).lean(), month);
+      }
+    }
+  }
+  // What you've actually been putting in each pool (last 3 months), else the monthly amounts, else evenly.
+  const recent = await PoolEntry.find({ owner, kind: "fund", month: { $gte: M.addMonths(month, -3) } }).lean();
+  const put = Object.fromEntries(pools.map((p) => [String(p._id), recent.filter((e) => String(e.pool) === String(p._id)).reduce((s, e) => s + e.amount, 0)]));
+  const putTotal = Object.values(put).reduce((a, b) => a + b, 0);
+  const curTotal = pools.reduce((s, p) => s + (p.monthly || 0), 0);
+  const currentShares = P.toHundred(putTotal > 0 ? put : Object.fromEntries(pools.map((p) => [String(p._id), curTotal ? p.monthly || 0 : 1])));
+  return { month, budgetDoc, pools, base, expected, rec, recPools, plan, mode, split, shares, monthlySavings, currentShares };
+}
+
+function planView(c) {
+  const limits = c.budgetDoc?.limits || {};
+  const groupOf = (k) => M.BY_KEY[k]?.group;
+  const limitTotals = {
+    needs: Object.entries(limits).reduce((s, [k, v]) => s + (groupOf(k) === "needs" || groupOf(k) === "debt" ? v || 0 : 0), 0),
+    wants: Object.entries(limits).reduce((s, [k, v]) => s + (groupOf(k) === "wants" ? v || 0 : 0), 0),
+  };
+  return {
+    success: true,
+    month: c.month,
+    income: Math.round(c.expected || 0),
+    baseline: c.base,
+    current: c.base ? { split: { needs: c.base.pct.needs, wants: c.base.pct.wants, savings: c.base.pct.savings }, shares: c.currentShares, monthlySavings: c.base.saved } : null,
+    recommended: c.rec ? { split: { needs: c.rec.needs, wants: c.rec.wants, savings: c.rec.savings }, cushion: c.rec.cushion, why: c.rec.why, shares: c.recPools.shares, poolWhy: c.recPools.why, emergencyTarget: c.recPools.emergencyTarget, cover: c.recPools.cover } : null,
+    mine: c.plan.mode === "custom" ? { split: c.plan.split, shares: c.shares } : null,
+    active: c.split ? { split: c.split, shares: c.shares, monthlySavings: c.monthlySavings } : null,
+    mode: c.mode,
+    autoFund: !!c.plan.autoFund,
+    autoFundFrom: c.plan.autoFundFrom || "",
+    limits,
+    limitTotals,
+    categories: M.CATEGORIES,
+    pools: c.pools.map((p) => ({ _id: p._id, name: p.name, kind: p.kind, balance: p.state.balance, target: p.target || null, targetDate: p.targetDate || "", monthly: p.monthly || 0 })),
+  };
+}
+
+exports.plan = async (req, res) => res.json(planView(await planContext(req.user.id)));
+
+/** Save the plan: follow the recommendation, or your own percentages; and whether transfers to savings fill the pools on their own. */
+exports.savePlan = async (req, res) => {
+  const owner = req.user.id;
+  const b = req.body || {};
+  const set = {};
+  if (b.mode !== undefined) {
+    if (!["", "recommended", "custom"].includes(b.mode)) return fail(res, 400, "Pick recommended or custom");
+    set["plan.mode"] = b.mode;
+  }
+  if (b.split !== undefined) {
+    const sp = Object.fromEntries(["needs", "wants", "savings"].map((k) => [k, Math.max(0, Math.min(100, Math.round(Number(b.split?.[k]) || 0)))]));
+    if (sp.needs + sp.wants + sp.savings > 100) return fail(res, 400, "Needs, wants and savings can't add up to more than 100%");
+    set["plan.split"] = sp;
+  }
+  if (b.shares !== undefined) {
+    const sh = Object.fromEntries(Object.entries(b.shares || {}).filter(([k]) => isId(k)).map(([k, v]) => [k, Math.max(0, Math.min(100, Number(v) || 0))]));
+    const total = Object.values(sh).reduce((a, x) => a + x, 0);
+    if (total > 0 && Math.abs(total - 100) > 0.5) return fail(res, 400, "Pool shares need to add up to 100%");
+    set["plan.shares"] = sh;
+  }
+  if (b.autoFund !== undefined) {
+    set["plan.autoFund"] = !!b.autoFund;
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(b.autoFundFrom || "")) ? b.autoFundFrom : `${thisMonth()}-01`;
+    set["plan.autoFundFrom"] = from;
+  } else if (b.autoFundFrom !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(b.autoFundFrom))) set["plan.autoFundFrom"] = b.autoFundFrom;
+  await MoneyBudget.updateOne({ owner }, { $set: set }, { upsert: true });
+  await autoFund(owner);
+  return res.json(planView(await planContext(owner)));
+};
+
+/**
+ * Fill the pools from real transfers: every transfer to savings (or to one
+ * of your own savings or investment accounts) since the start day is split
+ * across the pools by the plan's shares. A transfer you later re-label as
+ * something else takes its split back out.
+ */
+async function autoFund(owner) {
+  const budget = await MoneyBudget.findOne({ owner }).lean();
+  const from = budget?.plan?.autoFundFrom || `${thisMonth()}-01`;
+  const [txns, accounts] = await Promise.all([visibleTxns(owner, M.addMonths(from.slice(0, 7), -1) + "-01"), BankAccount.find({ owner }).lean()]);
+  const matched = P.savingsTransfers(txns, accounts);
+  if (matched.length) {
+    await BankTxn.updateMany({ owner, txnId: { $in: matched } }, { $set: { category: "savings" } });
+    for (const t of txns) if (matched.includes(t.txnId)) t.category = "savings";
+  }
+  // Turning it off keeps what's already been split: those were real transfers.
+  if (!budget?.plan?.autoFund) return { created: 0 };
+  const existing = await PoolEntry.find({ owner, auto: true }).lean();
+  const wanted = txns.filter((t) => t.category === "savings" && t.amount > 0 && !t.pending && !t.pool && t.date >= from);
+  const ids = new Set(wanted.map((t) => t.txnId));
+  const stale = existing.filter((e) => !ids.has(e.txnId)).map((e) => e._id);
+  if (stale.length) await PoolEntry.deleteMany({ owner, _id: { $in: stale } });
+  const done = new Set(existing.map((e) => e.txnId));
+  const todo = wanted.filter((t) => !done.has(t.txnId));
+  if (!todo.length) return { created: 0, removed: stale.length };
+  const c = await planContext(owner);
+  const shares = c.shares || c.recPools.shares;
+  const entries = [];
+  for (const t of todo)
+    for (const [pool, amt] of Object.entries(P.splitAmount(t.amount, shares)))
+      if (amt > 0) entries.push({ owner, pool, month: M.monthOf(t.date), date: t.date, amount: amt, kind: "fund", note: `From ${M.payee(t) || "transfer to savings"}`, txnId: t.txnId, auto: true });
+  if (entries.length) await PoolEntry.insertMany(entries);
+  return { created: entries.length, removed: stale.length };
+}
+
 exports._syncItem = syncItem;
+exports._autoFund = autoFund;
 exports._balances = balances;
