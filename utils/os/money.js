@@ -230,7 +230,7 @@ const money = (n) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
  * spend after savings, categories over or near their limit, rent, and loose
  * ends (uncategorized transactions, banks that need signing in again).
  */
-function monthPlan({ month, today, summary, hist, budget, pools, uncategorized = 0, relink = [] }) {
+function monthPlan({ month, today, summary, hist, budget, pools, uncategorized = 0, relink = [], autoFund = false }) {
   const expected = budget?.income ?? expectedIncome(hist);
   const poolMonthly = pools.reduce((s, p) => s + (p.monthly || 0), 0);
   const due = pools.filter((p) => p.state.dueThisMonth > 0);
@@ -240,7 +240,12 @@ function monthPlan({ month, today, summary, hist, budget, pools, uncategorized =
   const items = [];
 
   for (const b of relink) items.push({ kind: "warn", text: `${b} needs you to sign in again before it can sync.` });
-  if (due.length)
+  if (due.length && autoFund)
+    items.push({
+      kind: "todo",
+      text: `Move ${money(due.reduce((s, p) => s + p.state.dueThisMonth, 0))} more to savings this month; it's split across your pools automatically (${due.map((p) => `${p.name} ${money(p.state.dueThisMonth)}`).join(", ")}).`,
+    });
+  else if (due.length)
     items.push({
       kind: "todo",
       text: `Fund your pools: ${due.map((p) => `${p.name} ${money(p.state.dueThisMonth)}`).join(", ")} (${money(due.reduce((s, p) => s + p.state.dueThisMonth, 0))}). Move it to savings, then mark it funded.`,

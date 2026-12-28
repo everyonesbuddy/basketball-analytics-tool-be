@@ -82,6 +82,15 @@ const moneyBudgetSchema = new mongoose.Schema(
     owner: { ...owner, unique: true },
     income: { type: Number, default: null },
     limits: { type: Object, default: {} }, // category → monthly limit
+    // How income splits and how savings split across pools.
+    // mode: "" (not set up) | "recommended" (follow the recommendation as it changes) | "custom" (your own percentages).
+    plan: {
+      mode: { type: String, enum: ["", "recommended", "custom"], default: "" },
+      split: { type: Object, default: null }, // { needs, wants, savings } percents of income (custom)
+      shares: { type: Object, default: null }, // poolId → percent of savings (custom)
+      autoFund: { type: Boolean, default: false }, // split each transfer to savings across the pools
+      autoFundFrom: { type: String, default: "" }, // YYYY-MM-DD: transfers from this day on
+    },
   },
   { timestamps: true },
 );
@@ -118,6 +127,7 @@ const poolEntrySchema = new mongoose.Schema(
     kind: { type: String, enum: ["fund", "spend", "move", "adjust"], required: true },
     note: { type: String, trim: true, maxlength: 200, default: "" },
     txnId: { type: String, default: "" },
+    auto: { type: Boolean, default: false }, // made by splitting a transfer to savings
   },
   { timestamps: true },
 );
