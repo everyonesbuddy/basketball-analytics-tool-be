@@ -146,7 +146,12 @@ exports.run = async (req, res) => {
   const expected = process.env.PUSH_CRON_SECRET || "";
   const given = String(req.headers["x-cron-secret"] || req.query.key || "");
   if (!expected || given !== expected) return fail(res, 401, "Not allowed.");
-  return res.json({ success: true, ...(await runAll()) });
+  const out = await runAll();
+  // Banks: sync the ones not synced in 12 hours (a few per run).
+  const money = await require("./money.controller")
+    .syncDue()
+    .catch((err) => ({ error: err.message }));
+  return res.json({ success: true, ...out, money });
 };
 
 /** A tap on a notification button: check in with the action token. */

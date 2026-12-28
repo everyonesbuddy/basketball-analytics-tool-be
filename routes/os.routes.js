@@ -147,6 +147,30 @@ router.post("/fantasy-leagues/:id/standings/read", asyncHandler(fl.readStandings
 router.get("/fantasy-leagues/:id/players", asyncHandler(fl.players));
 router.get("/fantasy-leagues/:id/matchup", asyncHandler(fl.matchup));
 
+// Money: banks through Plaid (read-only), the budget, history and savings pools
+const mo = require("../controllers/money.controller");
+router.get("/money/status", asyncHandler(mo.status));
+router.post("/money/link-token", asyncHandler(mo.linkToken));
+router.post("/money/exchange", asyncHandler(mo.exchange));
+router.post("/money/sync", asyncHandler(mo.sync));
+router.delete("/money/banks/:id", asyncHandler(mo.removeBank));
+router.patch("/money/accounts/:accountId", asyncHandler(mo.updateAccount));
+router.get("/money/overview", asyncHandler(mo.overview));
+router.get("/money/transactions", asyncHandler(mo.transactions));
+router.patch("/money/transactions/:txnId", asyncHandler(mo.updateTransaction));
+router.get("/money/rules", asyncHandler(mo.rules));
+router.delete("/money/rules/:id", asyncHandler(mo.removeRule));
+router.put("/money/budget", asyncHandler(mo.saveBudget));
+router.post("/money/pools", asyncHandler(mo.createPool));
+router.post("/money/pools/starter", asyncHandler(mo.starterPools));
+router.post("/money/pools/fund", asyncHandler(mo.fundPools));
+router.post("/money/pools/move", asyncHandler(mo.movePools));
+router.patch("/money/pools/:id", asyncHandler(mo.updatePool));
+router.delete("/money/pools/:id", asyncHandler(mo.removePool));
+router.get("/money/pools/:id/entries", asyncHandler(mo.poolEntries));
+router.post("/money/pools/:id/entries", asyncHandler(mo.addEntry));
+router.delete("/money/pools/:id/entries/:entryId", asyncHandler(mo.removeEntry));
+
 // NBA fantasy: your league, rosters (pasted from ESPN), standings, and the weekly matchup report
 const nl = require("../controllers/nbaLeague.controller");
 router.get("/nba-leagues", asyncHandler(nl.list));
