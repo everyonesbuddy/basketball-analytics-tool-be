@@ -147,6 +147,22 @@ router.post("/fantasy-leagues/:id/standings/read", asyncHandler(fl.readStandings
 router.get("/fantasy-leagues/:id/players", asyncHandler(fl.players));
 router.get("/fantasy-leagues/:id/matchup", asyncHandler(fl.matchup));
 
+// NBA fantasy: your league, rosters (pasted from ESPN), standings, and the weekly matchup report
+const nl = require("../controllers/nbaLeague.controller");
+router.get("/nba-leagues", asyncHandler(nl.list));
+router.post("/nba-leagues", asyncHandler(nl.create));
+router.get("/nba-leagues/:id", asyncHandler(nl.get));
+router.patch("/nba-leagues/:id", asyncHandler(nl.update));
+router.delete("/nba-leagues/:id", asyncHandler(nl.remove));
+router.post("/nba-leagues/:id/teams", asyncHandler(nl.addTeam));
+router.patch("/nba-leagues/:id/teams/:teamId", asyncHandler(nl.updateTeam));
+router.delete("/nba-leagues/:id/teams/:teamId", asyncHandler(nl.removeTeam));
+router.post("/nba-leagues/:id/rosters/read", asyncHandler(nl.readRosters));
+router.post("/nba-leagues/:id/standings/read", asyncHandler(nl.readStandings));
+router.get("/nba-leagues/:id/players", asyncHandler(nl.players));
+router.put("/nba-leagues/:id/week", asyncHandler(nl.saveWeek));
+router.get("/nba-leagues/:id/matchup", asyncHandler(nl.matchup));
+
 // Push notifications
 router.get("/push/key", asyncHandler(pu.key));
 router.post("/push/subscribe", asyncHandler(pu.subscribe));

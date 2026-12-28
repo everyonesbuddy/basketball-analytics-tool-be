@@ -105,6 +105,18 @@ function extractKeyStats(position, statMap = {}, sport = NFL) {
   return keyStats;
 }
 
+/**
+ * The positions a player is eligible at. ESPN lists lineup slot ids; for the
+ * NBA 0-4 are PG, SG, SF, PF, C (5+ are combo, UTIL, bench and IR slots).
+ * The NFL keeps its single position.
+ */
+function eligiblePositions(slots, sport, position) {
+  if (sport.key !== "nba" || !Array.isArray(slots)) return position ? [position] : [];
+  const out = slots.map((id) => sport.positionById[Number(id) + 1]).filter(Boolean);
+  if (position && !out.includes(position)) out.unshift(position);
+  return [...new Set(out)];
+}
+
 function normalizeWeeklySplits(stats = [], seasonId, sport = NFL) {
   if (!Array.isArray(stats)) {
     return [];
@@ -155,6 +167,8 @@ function normalizePlayer(rawEntry = {}, options = {}) {
   const adp = finiteNumber(ownership?.averageDraftPosition);
 
   const actualStatMap = actual?.stats || {};
+  // Last 15 days (statSplitTypeId 2), for recent form; not every payload has it.
+  const last15 = findStatEntry(stats, { statSourceId: 0, statSplitTypeId: 2, seasonId });
   const hasActualProduction = Object.keys(actualStatMap).length > 0;
 
   // NBA ESPN sends appliedTotal 0 for unprojected players; that means "no projection", not zero points.
@@ -213,7 +227,10 @@ function normalizePlayer(rawEntry = {}, options = {}) {
     rawStats: {
       projected: projection?.stats || {},
       actual: actualStatMap,
+      last15: last15?.stats || {},
     },
+    // Every position the player can fill (ESPN's eligibleSlots, real positions only).
+    eligiblePositions: eligiblePositions(player?.eligibleSlots, sport, position),
     weeklySplits: normalizeWeeklySplits(stats, seasonId, sport),
   };
 }
@@ -253,5 +270,6 @@ module.exports = {
   findStatEntry,
   extractKeyStats,
   normalizePlayer,
+  eligiblePositions,
   normalizePlayerList,
 };
