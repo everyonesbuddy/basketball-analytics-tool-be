@@ -19,7 +19,7 @@ test("baseline averages full months and splits needs from wants", () => {
   assert.equal(b.needs, 2300);
   assert.equal(b.wants, 1000);
   assert.equal(b.saved, 300);
-  assert.deepEqual(b.pct, { needs: 46, wants: 20, savings: 6, left: 28 });
+  assert.deepEqual(b.pct, { needs: 46, wants: 20, savings: 6, transfers: 0, left: 28 });
   assert.equal(P.baseline([month("2026-12")]), null);
 });
 
@@ -82,4 +82,21 @@ test("baseline lists each category by month with top places, and follows your ne
   assert.equal(moved.needs, 2700);
   assert.equal(moved.categories.find((c) => c.key === "shopping").moved, true);
   assert.equal(P.groupOf("debt"), "needs");
+});
+
+test("transfers out are shown apart, and the recommendation leaves room for them", () => {
+  // Like Nov: $6,331 in, $4,235 needs, $2,170 wants, $720 sent by Zelle.
+  const h = ["2026-09", "2026-10", "2026-11", "2026-12"].map((m) => month(m, { income: 6331, rent: 2200, groceries: 2035, dining: 1170, shopping: 1000, saved: 0 }));
+  const txns = ["2026-09", "2026-10", "2026-11"].map((m) => ({ date: `${m}-10`, amount: 720, category: "transfer", name: "Zelle payment to Sam" }));
+  txns.push({ date: "2026-11-12", amount: 900, category: "transfer", name: "Payment to Chase card", plaidDetailed: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" });
+  const b = P.baseline(h, 6, { txns });
+  const nov = b.perMonth[2];
+  assert.equal(nov.left, -74);
+  assert.equal(nov.transfers, 720);
+  assert.equal(nov.cash, -794); // came out of the balance
+  assert.equal(b.notCounted.cardPayments.average, 300);
+  const r = P.recommendSplit(b);
+  assert.equal(r.transfers, 12);
+  assert.equal(r.needs + r.wants + r.savings + r.transfers + r.cushion, 100);
+  assert.ok(r.why.some((w) => /comes out of your existing balance/.test(w)));
 });

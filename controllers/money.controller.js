@@ -577,7 +577,7 @@ function planView(c) {
     baseline: c.base,
     groups,
     current: c.base ? { split: { needs: c.base.pct.needs, wants: c.base.pct.wants, savings: c.base.pct.savings }, shares: c.currentShares, monthlySavings: c.base.saved } : null,
-    recommended: c.rec ? { split: { needs: c.rec.needs, wants: c.rec.wants, savings: c.rec.savings }, cushion: c.rec.cushion, why: c.rec.why, shares: c.recPools.shares, poolWhy: c.recPools.why, emergencyTarget: c.recPools.emergencyTarget, cover: c.recPools.cover } : null,
+    recommended: c.rec ? { split: { needs: c.rec.needs, wants: c.rec.wants, savings: c.rec.savings }, transfers: c.rec.transfers, cushion: c.rec.cushion, why: c.rec.why, shares: c.recPools.shares, poolWhy: c.recPools.why, emergencyTarget: c.recPools.emergencyTarget, cover: c.recPools.cover } : null,
     mine: c.plan.mode === "custom" ? { split: c.plan.split, shares: c.shares } : null,
     active: c.split ? { split: c.split, shares: c.shares, monthlySavings: c.monthlySavings } : null,
     mode: c.mode,
