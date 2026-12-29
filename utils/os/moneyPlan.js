@@ -73,6 +73,11 @@ function baseline(hist, n = 6, { groups = {}, txns = [] } = {}) {
         .map(([name, amt]) => ({ name, perMonth: r0(amt / months.length) })),
     },
   };
+  perMonth.forEach((m, i) => {
+    m.transfers = r0(moved.other[i]);
+    m.cash = m.left - m.transfers; // what your cash actually did: + stayed, − came out of your balance
+  });
+  const transfers = moved.other.reduce((a, b) => a + b, 0) / months.length;
   const byCategory = {};
   const categories = [];
   for (const c of M.CATEGORIES.filter((x) => M.SPENDING.includes(x.key))) {
@@ -97,7 +102,9 @@ function baseline(hist, n = 6, { groups = {}, txns = [] } = {}) {
     wants: r0(wants),
     saved: r0(saved),
     left: r0(left),
-    pct: { needs: r0(pct(needs, income)), wants: r0(pct(wants, income)), savings: r0(pct(saved, income)), left: r0(pct(left, income)) },
+    transfers: r0(transfers),
+    cash: r0(left - transfers),
+    pct: { needs: r0(pct(needs, income)), wants: r0(pct(wants, income)), savings: r0(pct(saved, income)), transfers: r0(pct(transfers, income)), left: r0(pct(left - transfers, income)) },
     byCategory,
     categories,
     perMonth,
@@ -115,9 +122,11 @@ function recommendSplit(base, income = base?.income) {
   if (!base) return null;
   const why = [];
   const needs = Math.min(100, Math.ceil(pct(base.needs, base.income)));
+  // Transfers out (Zelle, Venmo, other accounts) aren't labeled yet, so room is kept for them.
+  const transfers = Math.min(100 - needs, Math.ceil(pct(base.transfers || 0, base.income)));
   let wants = Math.min(Math.ceil(pct(base.wants, base.income)), 30);
-  const cushion = needs + wants <= 90 ? 5 : 0;
-  let savings = 100 - needs - wants - cushion;
+  const cushion = needs + transfers + wants <= 90 ? 5 : 0;
+  let savings = 100 - needs - transfers - wants - cushion;
   if (savings < 10) {
     const give = Math.min(10 - savings, Math.max(0, wants - 10));
     wants -= give;
@@ -126,14 +135,19 @@ function recommendSplit(base, income = base?.income) {
   savings = Math.max(0, savings);
   const realWants = r0(pct(base.wants, base.income));
 
-  if (needs <= 50) why.push(`Needs (rent, bills, groceries, loans) take ${needs}% of your income: inside the usual 50% guide.`);
+  if (needs <= 50) why.push(`Needs take ${needs}% of your income: inside the usual 50% guide.`);
   else why.push(`Needs take ${needs}% of your income, above the usual 50% guide. They're kept as they are here because rent and bills don't change quickly; lowering them is what frees the most.`);
-  if (realWants > wants) why.push(`Wants are at ${realWants}% now; this plan brings them to ${wants}% (about ${money(((realWants - wants) / 100) * income)} a month less), mostly from eating out and shopping.`);
+  if (transfers > 0)
+    why.push(
+      `${transfers}% (${money(base.transfers)} a month) goes out as transfers (Zelle, Venmo, other accounts) that aren't labeled, so the plan leaves room for them. Label them on the Transactions tab: if some are really savings, this plan can save more; if they're spending, they move into needs or wants.`,
+    );
+  if (realWants > wants) why.push(`Wants are at ${realWants}% now; this plan brings them to ${wants}% (about ${money(((realWants - wants) / 100) * income)} a month less), mostly from the biggest wants below.`);
   else why.push(`Wants stay at ${wants}%, what you actually spend.`);
-  if (savings >= 20) why.push(`Savings go to ${savings}%${savings > 20 ? ", above the usual 20%, because that money is otherwise left unspent in checking" : ""}.`);
-  else why.push(`Savings come to ${savings}%. The usual aim is 20%; you'd get there by trimming needs or wants by ${money(((20 - savings) / 100) * income)} a month.`);
+  if (base.cash < 0) why.push(`Right now more goes out than comes in: about ${money(-base.cash)} a month comes out of your existing balance. The plan has to close that gap before savings can grow.`);
+  if (savings >= 20) why.push(`Savings go to ${savings}%${savings > 20 ? ", above the usual 20%, because that money is otherwise left in checking" : ""}.`);
+  else why.push(`Savings come to ${savings}%. The usual aim is 20%; you'd get there by cutting needs, wants or transfers by ${money(((20 - savings) / 100) * income)} a month.`);
   if (cushion) why.push(`5% (${money(income * 0.05)} a month) stays in checking as a cushion for months that run high.`);
-  return { needs, wants, savings, cushion: 100 - needs - wants - savings, why };
+  return { needs, wants, savings, transfers, cushion: 100 - needs - transfers - wants - savings, why };
 }
 
 // Weights for pools without a target date, once the emergency fund has its share.
