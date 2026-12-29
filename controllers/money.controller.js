@@ -532,7 +532,7 @@ async function planContext(owner, { apply = true } = {}) {
   const month = thisMonth();
   const [txns, budgetDoc, pools] = await Promise.all([visibleTxns(owner, `${M.addMonths(month, -12)}-01`), MoneyBudget.findOne({ owner }).lean(), poolsWithState(owner, month)]);
   const hist = M.history(txns, month, 13);
-  const base = P.baseline(hist, 6);
+  const base = P.baseline(hist, 6, { groups: budgetDoc?.groups || {}, txns });
   const expected = budgetDoc?.income ?? M.expectedIncome(hist) ?? base?.income ?? 0;
   const rec = P.recommendSplit(base, expected);
   const recSavings = rec ? (rec.savings / 100) * expected : 0;
@@ -565,16 +565,17 @@ async function planContext(owner, { apply = true } = {}) {
 
 function planView(c) {
   const limits = c.budgetDoc?.limits || {};
-  const groupOf = (k) => M.BY_KEY[k]?.group;
+  const groups = c.budgetDoc?.groups || {};
   const limitTotals = {
-    needs: Object.entries(limits).reduce((s, [k, v]) => s + (groupOf(k) === "needs" || groupOf(k) === "debt" ? v || 0 : 0), 0),
-    wants: Object.entries(limits).reduce((s, [k, v]) => s + (groupOf(k) === "wants" ? v || 0 : 0), 0),
+    needs: Object.entries(limits).reduce((s, [k, v]) => s + (P.groupOf(k, groups) === "needs" ? v || 0 : 0), 0),
+    wants: Object.entries(limits).reduce((s, [k, v]) => s + (P.groupOf(k, groups) === "wants" ? v || 0 : 0), 0),
   };
   return {
     success: true,
     month: c.month,
     income: Math.round(c.expected || 0),
     baseline: c.base,
+    groups,
     current: c.base ? { split: { needs: c.base.pct.needs, wants: c.base.pct.wants, savings: c.base.pct.savings }, shares: c.currentShares, monthlySavings: c.base.saved } : null,
     recommended: c.rec ? { split: { needs: c.rec.needs, wants: c.rec.wants, savings: c.rec.savings }, cushion: c.rec.cushion, why: c.rec.why, shares: c.recPools.shares, poolWhy: c.recPools.why, emergencyTarget: c.recPools.emergencyTarget, cover: c.recPools.cover } : null,
     mine: c.plan.mode === "custom" ? { split: c.plan.split, shares: c.shares } : null,
@@ -610,6 +611,12 @@ exports.savePlan = async (req, res) => {
     const total = Object.values(sh).reduce((a, x) => a + x, 0);
     if (total > 0 && Math.abs(total - 100) > 0.5) return fail(res, 400, "Pool shares need to add up to 100%");
     set["plan.shares"] = sh;
+  }
+  if (b.groups !== undefined) {
+    // Move spending categories between needs and wants.
+    const ok = new Set(M.SPENDING);
+    const groups = Object.fromEntries(Object.entries(b.groups || {}).filter(([k, v]) => ok.has(k) && (v === "needs" || v === "wants")));
+    set.groups = groups;
   }
   if (b.autoFund !== undefined) {
     set["plan.autoFund"] = !!b.autoFund;

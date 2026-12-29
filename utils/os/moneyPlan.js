@@ -10,28 +10,84 @@ const r0 = (n) => Math.round(n);
 const r2 = (n) => Math.round(n * 100) / 100;
 const pct = (part, whole) => (whole > 0 ? (part / whole) * 100 : 0);
 const money = (n) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
-const NEEDS = new Set(M.CATEGORIES.filter((c) => c.group === "needs" || c.group === "debt").map((c) => c.key));
+// Which spending categories count as needs; everything else you spend on is a want. You can move any of them.
+const DEFAULT_NEEDS = new Set(M.CATEGORIES.filter((c) => c.group === "needs" || c.group === "debt").map((c) => c.key));
+/** "needs" or "wants" for a spending category, with your own choices first. */
+const groupOf = (k, groups = {}) => (groups[k] === "needs" || groups[k] === "wants" ? groups[k] : DEFAULT_NEEDS.has(k) ? "needs" : "wants");
 
 /**
  * Your real pattern over the last `n` full months that had income (the month
- * in progress isn't counted): monthly averages and each as a share of income.
- * Loan payments count as needs. Spending paid from a pool isn't counted.
+ * in progress isn't counted): monthly averages and each as a share of income,
+ * plus every month on its own and what's in needs and wants, category by
+ * category, with the places you spent the most. Spending paid from a pool
+ * isn't counted (it comes out of savings).
  */
-function baseline(hist, n = 6) {
+function baseline(hist, n = 6, { groups = {}, txns = [] } = {}) {
   const months = hist.slice(0, -1).filter((h) => h.income > 0).slice(-n);
   if (!months.length) return null;
   const avg = (f) => months.reduce((s, h) => s + f(h), 0) / months.length;
-  const needsOf = (h) => Object.entries(h.byCategory).reduce((s, [k, v]) => s + (NEEDS.has(k) ? v : 0), 0);
+  const sumGroup = (h, g) => Object.entries(h.byCategory).reduce((s, [k, v]) => s + (groupOf(k, groups) === g ? v : 0), 0);
+  const perMonth = months.map((h) => {
+    const needs = sumGroup(h, "needs");
+    const wants = sumGroup(h, "wants");
+    return { month: h.month, income: r0(h.income), needs: r0(needs), wants: r0(wants), saved: r0(h.saved), left: r0(h.income - needs - wants - h.saved), fromPools: r0(h.fromPools || 0) };
+  });
   const income = avg((h) => h.income);
-  const needs = avg(needsOf);
-  const wants = avg((h) => h.spent - needsOf(h));
+  const needs = perMonth.reduce((s, m) => s + m.needs, 0) / months.length;
+  const wants = perMonth.reduce((s, m) => s + m.wants, 0) / months.length;
   const saved = avg((h) => h.saved);
   const left = income - needs - wants - saved;
-  const byCategory = {};
-  for (const k of M.SPENDING) {
-    const v = avg((h) => h.byCategory[k] || 0);
-    if (v >= 1) byCategory[k] = r0(v);
+
+  // Where the money in each category went: top places over these months.
+  const inRange = new Set(months.map((h) => h.month));
+  const spots = {};
+  for (const t of txns) {
+    if (!inRange.has(String(t.date).slice(0, 7)) || t.amount <= 0 || t.pool || !M.SPENDING.includes(t.category)) continue;
+    const who = M.payee(t) || "Unknown";
+    spots[t.category] = spots[t.category] || {};
+    spots[t.category][who] = (spots[t.category][who] || 0) + t.amount;
   }
+  // Money that left but isn't counted as spending: card payments (the purchases
+  // already are) and transfers to other accounts or people (Zelle, Venmo…).
+  const moved = { card: months.map(() => 0), other: months.map(() => 0) };
+  const movedTo = {};
+  const idx = Object.fromEntries(months.map((h, i) => [h.month, i]));
+  for (const t of txns) {
+    const i = idx[String(t.date).slice(0, 7)];
+    if (i === undefined || t.category !== "transfer" || !(t.amount > 0) || t.pending) continue;
+    if (t.plaidDetailed === "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || /credit card|card payment|crd pmt|card services|autopay/i.test(M.payee(t))) moved.card[i] += t.amount;
+    else {
+      moved.other[i] += t.amount;
+      const who = M.payee(t) || "Transfer";
+      movedTo[who] = (movedTo[who] || 0) + t.amount;
+    }
+  }
+  const notCounted = {
+    cardPayments: { months: moved.card.map(r0), average: r0(moved.card.reduce((a, b) => a + b, 0) / months.length) },
+    transfersOut: {
+      months: moved.other.map(r0),
+      average: r0(moved.other.reduce((a, b) => a + b, 0) / months.length),
+      top: Object.entries(movedTo)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([name, amt]) => ({ name, perMonth: r0(amt / months.length) })),
+    },
+  };
+  const byCategory = {};
+  const categories = [];
+  for (const c of M.CATEGORIES.filter((x) => M.SPENDING.includes(x.key))) {
+    const each = months.map((h) => r0(h.byCategory[c.key] || 0));
+    const total = each.reduce((a, b) => a + b, 0);
+    if (total < 1) continue;
+    const average = r0(total / months.length);
+    byCategory[c.key] = average;
+    const top = Object.entries(spots[c.key] || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name, amt]) => ({ name, perMonth: r0(amt / months.length) }));
+    categories.push({ key: c.key, label: c.label, group: groupOf(c.key, groups), moved: !!groups[c.key] && groups[c.key] !== (DEFAULT_NEEDS.has(c.key) ? "needs" : "wants"), average, months: each, top });
+  }
+  categories.sort((a, b) => b.average - a.average);
   return {
     months: months.length,
     from: months[0].month,
@@ -43,6 +99,9 @@ function baseline(hist, n = 6) {
     left: r0(left),
     pct: { needs: r0(pct(needs, income)), wants: r0(pct(wants, income)), savings: r0(pct(saved, income)), left: r0(pct(left, income)) },
     byCategory,
+    categories,
+    perMonth,
+    notCounted,
   };
 }
 
@@ -218,4 +277,4 @@ function savingsTransfers(txns, accounts) {
   return out;
 }
 
-module.exports = { baseline, recommendSplit, recommendShares, cleanShares, splitAmount, savingsTransfers, toHundred };
+module.exports = { groupOf, DEFAULT_NEEDS, baseline, recommendSplit, recommendShares, cleanShares, splitAmount, savingsTransfers, toHundred };

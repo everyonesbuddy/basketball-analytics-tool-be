@@ -65,3 +65,21 @@ test("savingsTransfers matches a checking payment to the same amount landing in 
   ];
   assert.deepEqual(P.savingsTransfers(txns, accounts), ["out"]);
 });
+
+test("baseline lists each category by month with top places, and follows your needs/wants moves", () => {
+  const txns = [
+    { date: "2026-10-03", amount: 90, category: "dining", merchant: "Chipotle" },
+    { date: "2026-10-09", amount: 30, category: "dining", merchant: "Starbucks" },
+    { date: "2026-11-04", amount: 60, category: "dining", merchant: "Chipotle", pool: "p1" },
+  ];
+  const b = P.baseline(hist, 6, { txns });
+  const dining = b.categories.find((c) => c.key === "dining");
+  assert.equal(dining.group, "wants");
+  assert.equal(dining.months.length, 5);
+  assert.equal(dining.top[0].name, "Chipotle");
+  assert.equal(b.perMonth[0].left, 5000 - 2300 - 1000 - 300);
+  const moved = P.baseline(hist, 6, { groups: { shopping: "needs" } });
+  assert.equal(moved.needs, 2700);
+  assert.equal(moved.categories.find((c) => c.key === "shopping").moved, true);
+  assert.equal(P.groupOf("debt"), "needs");
+});

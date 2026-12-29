@@ -82,6 +82,7 @@ const moneyBudgetSchema = new mongoose.Schema(
     owner: { ...owner, unique: true },
     income: { type: Number, default: null },
     limits: { type: Object, default: {} }, // category → monthly limit
+    groups: { type: Object, default: {} }, // category → "needs" | "wants", where you moved it
     // How income splits and how savings split across pools.
     // mode: "" (not set up) | "recommended" (follow the recommendation as it changes) | "custom" (your own percentages).
     plan: {
